@@ -39,7 +39,11 @@ export default function GraphView({
     onPointerUp,
     onWheel,
     onClick,
+    onDoubleClick,
     centerNode,
+    fit,
+    zoomBy,
+    resetLayout,
     draw,
     getSimulation,
   } = useForceGraph(
@@ -147,7 +151,46 @@ export default function GraphView({
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
         onClick={onClick}
+        onDoubleClick={onDoubleClick}
       />
+
+      <div
+        style={{
+          position: "absolute",
+          zIndex: 2,
+          top: 12,
+          right: 12,
+          display: "flex",
+          gap: 6,
+        }}
+      >
+        {[
+          { label: "Zoom in", text: "+", onClick: () => zoomBy(1.2) },
+          { label: "Zoom out", text: "-", onClick: () => zoomBy(1 / 1.2) },
+          { label: "Fit graph to view", text: "Fit", onClick: fit },
+          { label: "Reset layout", text: "Reset", onClick: resetLayout },
+        ].map((control) => (
+          <button
+            key={control.label}
+            type="button"
+            aria-label={control.label}
+            onClick={control.onClick}
+            style={{
+              padding: "6px 9px",
+              border: "1px solid var(--border)",
+              borderRadius: 7,
+              background: "var(--surface)",
+              color: "var(--fg)",
+              fontFamily: "'DM Sans', sans-serif",
+              fontSize: 12,
+              boxShadow: "var(--shadow-md)",
+              cursor: "pointer",
+            }}
+          >
+            {control.text}
+          </button>
+        ))}
+      </div>
 
       {/* Language visibility */}
       <div
@@ -220,7 +263,7 @@ export default function GraphView({
           margin: 0,
         }}
       >
-        scroll to zoom · drag to pan · click node · Enter to focus search
+        scroll to zoom · drag to pan · drag node to pin · double-click node to toggle pin · Enter to focus search
       </p>
 
       {/* Selected node overlay */}

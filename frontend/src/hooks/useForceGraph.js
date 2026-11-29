@@ -22,6 +22,7 @@ export function useForceGraph(
   const animRef = useRef(null);
   const alphaRef = useRef(0);
   const restartSimulationRef = useRef(null);
+  const hasAutoFittedRef = useRef(false);
   const filterSignatureRef = useRef(null);
   const themeColorsRef = useRef({});
   const transformRef = useRef({ x: 0, y: 0, scale: 1 });
@@ -155,6 +156,69 @@ export function useForceGraph(
     ctx.restore();
   }, [canvasRef]);
 
+  const fit = useCallback(() => {
+    const canvas = canvasRef.current;
+    const visibleNodes = simRef.current?.filter((node) => isNodeVisible(node.path)) || [];
+    if (!canvas || !visibleNodes.length) return false;
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    if (!width || !height) return false;
+
+    const bounds = visibleNodes.reduce((result, node) => ({
+      minX: Math.min(result.minX, node.x),
+      maxX: Math.max(result.maxX, node.x),
+      minY: Math.min(result.minY, node.y),
+      maxY: Math.max(result.maxY, node.y),
+    }), {
+      minX: Infinity,
+      maxX: -Infinity,
+      minY: Infinity,
+      maxY: -Infinity,
+    });
+    const padding = 40;
+    const scale = Math.max(
+      0.1,
+      Math.min(
+        4,
+        Math.max(width - padding * 2, 1) / Math.max(bounds.maxX - bounds.minX, 1),
+        Math.max(height - padding * 2, 1) / Math.max(bounds.maxY - bounds.minY, 1),
+      ),
+    );
+    transformRef.current = {
+      x: width / 2 - ((bounds.minX + bounds.maxX) / 2) * scale,
+      y: height / 2 - ((bounds.minY + bounds.maxY) / 2) * scale,
+      scale,
+    };
+    hasAutoFittedRef.current = true;
+    draw();
+    return true;
+  }, [canvasRef, draw, isNodeVisible]);
+
+  const zoomBy = useCallback((factor) => {
+    const canvas = canvasRef.current;
+    if (!canvas || !Number.isFinite(factor) || factor <= 0) return;
+    const { x, y, scale } = transformRef.current;
+    const newScale = Math.max(0.1, Math.min(4, scale * factor));
+    const centerX = canvas.clientWidth / 2;
+    const centerY = canvas.clientHeight / 2;
+    transformRef.current = {
+      x: centerX - (centerX - x) * (newScale / scale),
+      y: centerY - (centerY - y) * (newScale / scale),
+      scale: newScale,
+    };
+    draw();
+  }, [canvasRef, draw]);
+
+  const resetLayout = useCallback(() => {
+    simRef.current?.forEach((node) => {
+      node.fixed = false;
+      node.vx = 0;
+      node.vy = 0;
+    });
+    draw();
+    restartSimulationRef.current?.();
+  }, [draw]);
+
   useEffect(() => {
     const refreshThemeColors = () => {
       const styles = getComputedStyle(document.documentElement);
@@ -189,6 +253,7 @@ export function useForceGraph(
     }
     const sameSimulation = previousSimulationSignatureRef.current === simulationSignature;
     previousSimulationSignatureRef.current = simulationSignature;
+    if (!sameSimulation) hasAutoFittedRef.current = false;
     const W = 1200;
     const H = 900;
     const existingNodes = new Map((simRef.current || []).map((node) => [node.path, node]));
@@ -228,6 +293,7 @@ export function useForceGraph(
       const alpha = alphaRef.current;
       if (alpha < 0.005) {
         animRef.current = null;
+        if (!hasAutoFittedRef.current) fit();
         return;
       }
       const cx = W / 2;
@@ -305,6 +371,7 @@ export function useForceGraph(
     restartSimulationRef.current = restart;
     if (sameSimulation) {
       draw();
+      if (!hasAutoFittedRef.current) fit();
     } else {
       restart();
     }
@@ -312,7 +379,7 @@ export function useForceGraph(
       cancelFrame();
       restartSimulationRef.current = null;
     };
-  }, [nodes, edges, draw, simulationSignature]);
+  }, [nodes, edges, draw, fit, simulationSignature]);
 
   useEffect(() => {
     draw();
@@ -357,7 +424,6 @@ export function useForceGraph(
 
     if (activePointersRef.current.size >= 2) {
       hadPinchRef.current = true;
-      if (dragNodeRef.current) dragNodeRef.current.fixed = true;
       dragNodeRef.current = null;
       isDraggingRef.current = false;
       const points = [...activePointersRef.current.values()];
@@ -380,7 +446,6 @@ export function useForceGraph(
     const node = getNode(e.clientX, e.clientY);
     if (node) {
       dragNodeRef.current = node;
-      node.fixed = true;
     } else {
       isDraggingRef.current = true;
       dragStartRef.current = {
@@ -418,6 +483,7 @@ export function useForceGraph(
       const rect = canvas?.getBoundingClientRect();
       if (!rect) return;
       const { x, y, scale } = transformRef.current;
+      dragNodeRef.current.fixed = true;
       dragNodeRef.current.x = (e.clientX - rect.left - x) / scale;
       dragNodeRef.current.y = (e.clientY - rect.top - y) / scale;
       draw();
@@ -440,7 +506,6 @@ export function useForceGraph(
     if (hadPinchRef.current) suppressClickRef.current = true;
     const releasedNode = Boolean(dragNodeRef.current);
     if (dragNodeRef.current) {
-      dragNodeRef.current.fixed = true;
       dragNodeRef.current = null;
     }
     isDraggingRef.current = false;
@@ -484,6 +549,14 @@ export function useForceGraph(
     onSelectNode(node);
   }, [getNode, onSelectNode]);
 
+  const onDoubleClick = useCallback((e) => {
+    const node = getNode(e.clientX, e.clientY);
+    if (!node) return;
+    node.fixed = !node.fixed;
+    draw();
+    restartSimulationRef.current?.();
+  }, [draw, getNode]);
+
   const centerNode = useCallback((path) => {
     const node = simRef.current?.find((item) => item.path === path);
     const canvas = canvasRef.current;
@@ -504,7 +577,11 @@ export function useForceGraph(
     onPointerUp,
     onWheel,
     onClick,
+    onDoubleClick,
     centerNode,
+    fit,
+    zoomBy,
+    resetLayout,
     draw,
     getSimulation,
   };
