@@ -1,13 +1,27 @@
 import { useEffect, useMemo, useRef, useCallback } from "react";
 import { LANG_COLOR } from "../utils/lang";
 
+function nodeRadius(fanIn) {
+  return Math.max(5, Math.min(14, 5 + fanIn * 1.4));
+}
+
+function folderColor(path) {
+  const folder = path.split("/")[0];
+  let hash = 2166136261;
+  for (let index = 0; index < folder.length; index++) {
+    hash ^= folder.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `hsl(${(hash >>> 0) % 360}, 65%, 55%)`;
+}
+
 export function useForceGraph(
   nodes,
   edges,
   canvasRef,
   selectedNode,
   onSelectNode,
-  { visiblePaths, searchQuery, neighborhoodOnly, highlightSet },
+  { visiblePaths, searchQuery, neighborhoodOnly, highlightSet, colorBy },
   initialSimulation,
 ) {
   const simRef = useRef(initialSimulation?.nodes || null);
@@ -34,6 +48,15 @@ export function useForceGraph(
   const pinchRef = useRef(null);
   const hadPinchRef = useRef(false);
   const suppressClickRef = useRef(false);
+  const degreeByPath = useMemo(() => {
+    const fanIn = new Map();
+    const fanOut = new Map();
+    edges.forEach(({ source, target }) => {
+      fanOut.set(source, (fanOut.get(source) || 0) + 1);
+      fanIn.set(target, (fanIn.get(target) || 0) + 1);
+    });
+    return { fanIn, fanOut };
+  }, [edges]);
   const allowedPaths = useMemo(() => {
     const allowed = new Set(visiblePaths);
     if (!neighborhoodOnly || !selectedNode) return allowed;
@@ -49,10 +72,10 @@ export function useForceGraph(
     });
     return allowed;
   }, [edges, neighborhoodOnly, selectedNode, visiblePaths]);
-  const viewRef = useRef({ edges, selectedNode, allowedPaths, searchQuery, highlightSet });
+  const viewRef = useRef({ edges, selectedNode, allowedPaths, searchQuery, highlightSet, colorBy });
   useEffect(() => {
-    viewRef.current = { edges, selectedNode, allowedPaths, searchQuery, highlightSet };
-  }, [edges, selectedNode, allowedPaths, searchQuery, highlightSet]);
+    viewRef.current = { edges, selectedNode, allowedPaths, searchQuery, highlightSet, colorBy };
+  }, [edges, selectedNode, allowedPaths, searchQuery, highlightSet, colorBy]);
 
   const isNodeVisible = useCallback((path) => {
     return viewRef.current.allowedPaths.has(path);
@@ -103,9 +126,21 @@ export function useForceGraph(
       const isHighlighted =
         view.selectedNode &&
         (e.source === view.selectedNode.path || e.target === view.selectedNode.path);
+      const dx = t.x - s.x;
+      const dy = t.y - s.y;
+      const distance = Math.hypot(dx, dy) || 1;
+      const directionX = dx / distance;
+      const directionY = dy / distance;
+      const targetRadius = Math.min(
+        nodeRadius(degreeByPath.fanIn.get(e.target) || 0) / scale,
+        distance * 0.45,
+      );
+      const tipX = t.x - directionX * targetRadius;
+      const tipY = t.y - directionY * targetRadius;
+      const arrowSize = scale > 0.5 ? Math.min(7 / scale, distance * 0.3) : 0;
       ctx.beginPath();
       ctx.moveTo(s.x, s.y);
-      ctx.lineTo(t.x, t.y);
+      ctx.lineTo(tipX - directionX * arrowSize, tipY - directionY * arrowSize);
       const isSearchMatch =
         !query || e.source.toLowerCase().includes(query) || e.target.toLowerCase().includes(query);
       ctx.strokeStyle = isHighlighted
@@ -113,6 +148,18 @@ export function useForceGraph(
         : isSearchMatch ? themeColor("--canvas-edge") : themeColor("--canvas-edge-muted");
       ctx.lineWidth = isHighlighted ? 1.5 / scale : 0.8 / scale;
       ctx.stroke();
+      if (arrowSize) {
+        const halfWidth = arrowSize * 0.55;
+        const baseX = tipX - directionX * arrowSize;
+        const baseY = tipY - directionY * arrowSize;
+        ctx.beginPath();
+        ctx.moveTo(tipX, tipY);
+        ctx.lineTo(baseX - directionY * halfWidth, baseY + directionX * halfWidth);
+        ctx.lineTo(baseX + directionY * halfWidth, baseY - directionX * halfWidth);
+        ctx.closePath();
+        ctx.fillStyle = ctx.strokeStyle;
+        ctx.fill();
+      }
     });
 
     // Draw nodes
@@ -123,12 +170,15 @@ export function useForceGraph(
       const isConnected = highlightedNodeIds.has(n.path);
       const isSearchMatch = !query || n.path.toLowerCase().includes(query);
       const isDimmed = (view.selectedNode && !isSelected && !isConnected) || !isSearchMatch;
-      const r = Math.max(5, Math.min(13, 5 + (n.import_count || 0) * 1.4));
+      const r = nodeRadius(degreeByPath.fanIn.get(n.path) || 0);
 
       ctx.beginPath();
       ctx.arc(n.x, n.y, r / scale, 0, Math.PI * 2);
       const languageVariable = LANG_COLOR[n.language?.toLowerCase()] || LANG_COLOR.default;
-      ctx.fillStyle = themeColor(languageVariable);
+      const nodeColor = view.colorBy === "folder"
+        ? folderColor(n.path)
+        : themeColor(languageVariable);
+      ctx.fillStyle = nodeColor;
       ctx.globalAlpha = isDimmed ? 0.12 : isSelected ? 1 : isHovered ? 0.95 : 0.72;
       ctx.fill();
       ctx.globalAlpha = 1;
@@ -136,7 +186,7 @@ export function useForceGraph(
       if (isSelected || isHovered) {
         ctx.beginPath();
         ctx.arc(n.x, n.y, (r + 4) / scale, 0, Math.PI * 2);
-        ctx.strokeStyle = themeColor(languageVariable);
+        ctx.strokeStyle = nodeColor;
         ctx.lineWidth = 2 / scale;
         ctx.globalAlpha = isSelected ? 1 : 0.5;
         ctx.stroke();
@@ -154,7 +204,60 @@ export function useForceGraph(
     });
 
     ctx.restore();
-  }, [canvasRef]);
+
+    const hoveredNode = simRef.current.find((node) => node.path === hoveredRef.current);
+    if (hoveredNode && isVisible(hoveredNode.path)) {
+      const path = hoveredNode.path;
+      const maxWidth = Math.max(1, w - 16);
+      ctx.save();
+      ctx.font = "12px 'DM Mono', monospace";
+      const textWidth = Math.max(1, maxWidth - 20);
+      const pathLines = [];
+      let line = "";
+      for (const character of path) {
+        if (line && ctx.measureText(line + character).width > textWidth) {
+          pathLines.push(line);
+          line = character;
+        } else {
+          line += character;
+        }
+      }
+      if (line) pathLines.push(line);
+
+      const tooltipWidth = Math.min(
+        maxWidth,
+        Math.max(180, ...pathLines.map((pathLine) => ctx.measureText(pathLine).width + 20)),
+      );
+      const tooltipHeight = 41 + pathLines.length * 15;
+      const screenX = x + hoveredNode.x * scale;
+      const screenY = y + hoveredNode.y * scale;
+      const tooltipX = Math.max(8, Math.min(screenX + 12, w - tooltipWidth - 8));
+      const preferredY = screenY + 12 + tooltipHeight <= h - 8
+        ? screenY + 12
+        : screenY - tooltipHeight - 12;
+      const tooltipY = Math.max(8, Math.min(preferredY, h - tooltipHeight - 8));
+
+      ctx.fillStyle = themeColor("--surface");
+      ctx.fillRect(tooltipX, tooltipY, tooltipWidth, tooltipHeight);
+      ctx.strokeStyle = themeColor("--border");
+      ctx.lineWidth = 1;
+      ctx.strokeRect(tooltipX, tooltipY, tooltipWidth, tooltipHeight);
+      ctx.fillStyle = themeColor("--fg");
+      ctx.font = "12px 'DM Mono', monospace";
+      pathLines.forEach((pathLine, index) => {
+        ctx.fillText(pathLine, tooltipX + 10, tooltipY + 16 + index * 15);
+      });
+      ctx.fillStyle = themeColor("--fg-dim");
+      ctx.font = "11px 'DM Sans', sans-serif";
+      const statsY = tooltipY + 23 + pathLines.length * 15;
+      ctx.fillText(
+        `Fan-in: ${degreeByPath.fanIn.get(path) || 0}  Fan-out: ${degreeByPath.fanOut.get(path) || 0}`,
+        tooltipX + 10,
+        statsY,
+      );
+      ctx.restore();
+    }
+  }, [canvasRef, degreeByPath]);
 
   const fit = useCallback(() => {
     const canvas = canvasRef.current;
@@ -229,6 +332,8 @@ export function useForceGraph(
         "--fg",
         "--fg-dim",
         "--subtle",
+        "--surface",
+        "--border",
         ...Object.values(LANG_COLOR),
       ]);
       themeColorsRef.current = Object.fromEntries(
@@ -392,7 +497,7 @@ export function useForceGraph(
       restartSimulationRef.current?.();
     }
     filterSignatureRef.current = signature;
-  }, [allowedPaths, draw, highlightSet, neighborhoodOnly, searchQuery, selectedNode]);
+  }, [allowedPaths, colorBy, draw, highlightSet, neighborhoodOnly, searchQuery, selectedNode]);
 
   useEffect(() => () => {
     if (animRef.current !== null) cancelAnimationFrame(animRef.current);
@@ -408,11 +513,11 @@ export function useForceGraph(
     return (
       simRef.current.find((n) => {
         if (!isNodeVisible(n.path)) return false;
-        const r = Math.max(5, Math.min(13, 5 + (n.import_count || 0) * 1.4));
-        return Math.hypot(n.x - wx, n.y - wy) <= r / scale + 4;
+      const radius = nodeRadius(degreeByPath.fanIn.get(n.path) || 0);
+      return Math.hypot(n.x - wx, n.y - wy) <= radius / scale + 4;
       }) || null
     );
-  }, [canvasRef, isNodeVisible]);
+  }, [canvasRef, degreeByPath, isNodeVisible]);
 
   const onPointerDown = useCallback((e) => {
     const canvas = canvasRef.current;

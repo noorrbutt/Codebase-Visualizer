@@ -15,6 +15,7 @@ export default function GraphView({
   const [hiddenLanguages, setHiddenLanguages] = useState(() => new Set());
   const [search, setSearch] = useState("");
   const [neighborhoodOnly, setNeighborhoodOnly] = useState(false);
+  const [colorBy, setColorBy] = useState("language");
   const langs = useMemo(
     () => [...new Set(nodes.map((node) => node.language || "Unknown"))].sort(),
     [nodes],
@@ -52,7 +53,7 @@ export default function GraphView({
     canvasRef,
     selectedNode,
     onSelectNode,
-    { visiblePaths, searchQuery: search, neighborhoodOnly, highlightSet },
+    { visiblePaths, searchQuery: search, neighborhoodOnly, highlightSet, colorBy },
     initialSimulation,
   );
 
@@ -164,6 +165,24 @@ export default function GraphView({
           gap: 6,
         }}
       >
+        <select
+          aria-label="Color nodes by"
+          value={colorBy}
+          onChange={(event) => setColorBy(event.target.value)}
+          style={{
+            padding: "6px 8px",
+            border: "1px solid var(--border)",
+            borderRadius: 7,
+            background: "var(--surface)",
+            color: "var(--fg)",
+            fontFamily: "'DM Sans', sans-serif",
+            fontSize: 12,
+            boxShadow: "var(--shadow-md)",
+          }}
+        >
+          <option value="language">Language</option>
+          <option value="folder">Folder</option>
+        </select>
         {[
           { label: "Zoom in", text: "+", onClick: () => zoomBy(1.2) },
           { label: "Zoom out", text: "-", onClick: () => zoomBy(1 / 1.2) },
