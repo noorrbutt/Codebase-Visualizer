@@ -2,6 +2,7 @@ import { useState } from "react";
 import { getLangColor, COMPLEXITY_COLOR } from "../../utils/lang";
 import { apiFetch } from "../../utils/api";
 import { buildAdjacency, transitiveDependents } from "../../utils/graph";
+import SourceView from "./SourceView";
 
 function Badge({ children, color = "var(--surface-soft)", textColor = "var(--fg-dim)" }) {
   return (
@@ -496,41 +497,15 @@ export default function NodeDetail({
 
       {/* Tab: Source */}
       {tab === "content" && (
-        <div id="file-detail-panel-content" role="tabpanel" aria-labelledby="file-detail-tab-content" tabIndex={0} style={{ flex: 1, overflow: "auto", background: "var(--source-bg)" }}>
-          {loadingContent ? (
-            <div
-              role="status"
-              aria-live="polite"
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                height: "100%",
-                color: "var(--muted)",
-                fontFamily: "'DM Sans', sans-serif",
-                fontSize: 12,
-              }}
-            >
-              Loading…
-            </div>
-          ) : (
-            <pre
-              role={content === "// Could not load file content." ? "alert" : undefined}
-              style={{
-                margin: 0,
-                padding: "12px 14px",
-                fontFamily: "'DM Mono', monospace",
-                fontSize: 10.5,
-                lineHeight: 1.7,
-                color: "var(--source-fg)",
-                whiteSpace: "pre",
-                overflowX: "auto",
-              }}
-            >
-              {content}
-            </pre>
-          )}
-        </div>
+        <SourceView
+          content={content}
+          loading={loadingContent}
+          path={node.path}
+          repoOwner={repoOwner}
+          repoName={repoName}
+          repoCommitSha={repoCommitSha}
+          repoBranch={repoBranch}
+        />
       )}
     </div>
   );
