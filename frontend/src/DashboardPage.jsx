@@ -217,6 +217,7 @@ const exportButtonStyle = {
 export default function DashboardPage({ data, onReset }) {
   const [activeTab, setActiveTab]     = useState("overview");
   const [selectedNode, setSelectedNode] = useState(null);
+  const [highlightSet, setHighlightSet] = useState(null);
   const [exportToast, setExportToast] = useState("");
   const [exportToastError, setExportToastError] = useState(false);
   const exportToastTimeout = useRef(null);
@@ -235,10 +236,22 @@ export default function DashboardPage({ data, onReset }) {
 
   const totalLines = data.nodes.reduce((s, n) => s + (n.line_count || 0), 0);
   const connectedCount = new Set(data.edges.flatMap((e) => [e.source, e.target])).size;
+  const selectNode = (node) => {
+    setSelectedNode(node);
+    setHighlightSet(null);
+  };
   const selectMetricNode = (path) => {
     const node = data.nodes.find((item) => item.path === path);
     if (!node) return;
-    setSelectedNode(node);
+    selectNode(node);
+    setActiveTab("graph");
+  };
+  const selectPath = (path) => {
+    const node = data.nodes.find((item) => item.path === path);
+    if (node) selectNode(node);
+  };
+  const highlightPaths = (paths) => {
+    setHighlightSet(new Set(paths));
     setActiveTab("graph");
   };
   const handleTabKeyDown = (event, currentTab) => {
@@ -552,7 +565,8 @@ export default function DashboardPage({ data, onReset }) {
             nodes={data.nodes}
             edges={data.edges}
             selectedNode={selectedNode}
-            onSelectNode={setSelectedNode}
+            onSelectNode={selectNode}
+            highlightSet={highlightSet}
             initialSimulation={initialSimulation}
             onSimulationChange={saveGraphSimulation}
           />
@@ -576,6 +590,8 @@ export default function DashboardPage({ data, onReset }) {
             repoBranch={data.default_branch}
             repoCommitSha={data.commit_sha}
             onClose={() => setSelectedNode(null)}
+            onSelectPath={selectPath}
+            onHighlightSet={highlightPaths}
           />
         </div>
       )}
@@ -586,7 +602,7 @@ export default function DashboardPage({ data, onReset }) {
           <FileListPanel
             nodes={data.nodes}
             edges={data.edges}
-            onSelectNode={setSelectedNode}
+            onSelectNode={selectNode}
             selectedNode={selectedNode}
           />
           <NodeDetail
@@ -599,6 +615,8 @@ export default function DashboardPage({ data, onReset }) {
             repoBranch={data.default_branch}
             repoCommitSha={data.commit_sha}
             onClose={() => setSelectedNode(null)}
+            onSelectPath={selectPath}
+            onHighlightSet={highlightPaths}
           />
         </div>
       )}

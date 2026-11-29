@@ -7,6 +7,7 @@ export default function GraphView({
   edges,
   selectedNode,
   onSelectNode,
+  highlightSet,
   initialSimulation,
   onSimulationChange,
 }) {
@@ -47,7 +48,7 @@ export default function GraphView({
     canvasRef,
     selectedNode,
     onSelectNode,
-    { visiblePaths, searchQuery: search, neighborhoodOnly },
+    { visiblePaths, searchQuery: search, neighborhoodOnly, highlightSet },
     initialSimulation,
   );
 

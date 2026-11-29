@@ -1,0 +1,38 @@
+import { describe, expect, it } from "vitest";
+import { buildAdjacency, transitiveDependents } from "./graph";
+
+describe("graph adjacency", () => {
+  it("finds direct imports and imported-by paths without duplicate edges", () => {
+    const adjacency = buildAdjacency([
+      { source: "App.jsx", target: "Button.jsx" },
+      { source: "App.jsx", target: "Button.jsx" },
+      { source: "App.jsx", target: "theme.css" },
+    ]);
+
+    expect([...adjacency.imports.get("App.jsx")]).toEqual(["Button.jsx", "theme.css"]);
+    expect([...adjacency.importedBy.get("Button.jsx")]).toEqual(["App.jsx"]);
+  });
+
+  it("terminates on cycles and returns unique dependents", () => {
+    const adjacency = buildAdjacency([
+      { source: "a", target: "b" },
+      { source: "b", target: "c" },
+      { source: "c", target: "a" },
+      { source: "b", target: "a" },
+    ]);
+
+    expect(transitiveDependents("a", adjacency)).toEqual(["b", "c"]);
+  });
+
+  it("returns each dependent once through a diamond", () => {
+    const adjacency = buildAdjacency([
+      { source: "left", target: "root" },
+      { source: "right", target: "root" },
+      { source: "app", target: "left" },
+      { source: "app", target: "right" },
+      { source: "app", target: "left" },
+    ]);
+
+    expect(transitiveDependents("root", adjacency)).toEqual(["app", "left", "right"]);
+  });
+});

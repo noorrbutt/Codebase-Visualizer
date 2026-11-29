@@ -7,7 +7,7 @@ export function useForceGraph(
   canvasRef,
   selectedNode,
   onSelectNode,
-  { visiblePaths, searchQuery, neighborhoodOnly },
+  { visiblePaths, searchQuery, neighborhoodOnly, highlightSet },
   initialSimulation,
 ) {
   const simRef = useRef(initialSimulation?.nodes || null);
@@ -48,10 +48,10 @@ export function useForceGraph(
     });
     return allowed;
   }, [edges, neighborhoodOnly, selectedNode, visiblePaths]);
-  const viewRef = useRef({ edges, selectedNode, allowedPaths, searchQuery });
+  const viewRef = useRef({ edges, selectedNode, allowedPaths, searchQuery, highlightSet });
   useEffect(() => {
-    viewRef.current = { edges, selectedNode, allowedPaths, searchQuery };
-  }, [edges, selectedNode, allowedPaths, searchQuery]);
+    viewRef.current = { edges, selectedNode, allowedPaths, searchQuery, highlightSet };
+  }, [edges, selectedNode, allowedPaths, searchQuery, highlightSet]);
 
   const isNodeVisible = useCallback((path) => {
     return viewRef.current.allowedPaths.has(path);
@@ -89,6 +89,7 @@ export function useForceGraph(
         if (e.target === view.selectedNode.path) highlightedNodeIds.add(e.source);
       });
     }
+    view.highlightSet?.forEach((path) => highlightedNodeIds.add(path));
     const isVisible = (path) => view.allowedPaths.has(path);
     const query = view.searchQuery.trim().toLowerCase();
 
@@ -324,7 +325,7 @@ export function useForceGraph(
       restartSimulationRef.current?.();
     }
     filterSignatureRef.current = signature;
-  }, [allowedPaths, draw, neighborhoodOnly, searchQuery]);
+  }, [allowedPaths, draw, highlightSet, neighborhoodOnly, searchQuery, selectedNode]);
 
   useEffect(() => () => {
     if (animRef.current !== null) cancelAnimationFrame(animRef.current);

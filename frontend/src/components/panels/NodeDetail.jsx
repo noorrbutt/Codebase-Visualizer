@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { getLangColor, COMPLEXITY_COLOR } from "../../utils/lang";
 import { apiFetch } from "../../utils/api";
+import { buildAdjacency, transitiveDependents } from "../../utils/graph";
 
 function Badge({ children, color = "var(--surface-soft)", textColor = "var(--fg-dim)" }) {
   return (
@@ -66,6 +67,8 @@ export default function NodeDetail({
   repoBranch,
   repoCommitSha,
   onClose,
+  onSelectPath,
+  onHighlightSet,
 }) {
   const [tab, setTab] = useState("info");
   const [content, setContent] = useState(null);
@@ -165,6 +168,56 @@ export default function NodeDetail({
   } : null);
 
   const complexityColor = COMPLEXITY_COLOR[effectiveAnalysis?.ai_complexity?.toLowerCase()] || "var(--muted)";
+  const adjacency = buildAdjacency(edges);
+  const directImports = [...(adjacency.imports.get(node.path) || [])].sort();
+  const directImporters = [...(adjacency.importedBy.get(node.path) || [])].sort();
+  const dependents = transitiveDependents(node.path, adjacency);
+  const blastRadius = [...new Set([node.path, ...dependents])];
+
+  function renderPathList(title, paths) {
+    return (
+      <details style={{ borderBottom: "1px solid var(--border-soft)" }}>
+        <summary
+          style={{
+            padding: "9px 14px",
+            cursor: "pointer",
+            color: "var(--fg-dim)",
+            fontFamily: "'DM Sans', sans-serif",
+            fontSize: 12,
+          }}
+        >
+          {title} ({paths.length})
+        </summary>
+        <div style={{ padding: "0 14px 8px", display: "flex", flexDirection: "column", gap: 3 }}>
+          {paths.length ? paths.map((path) => (
+            <button
+              key={path}
+              type="button"
+              onClick={() => onSelectPath?.(path)}
+              style={{
+                padding: "4px 6px",
+                border: "none",
+                borderRadius: 4,
+                background: "transparent",
+                color: "var(--status-link)",
+                cursor: "pointer",
+                fontFamily: "'DM Mono', monospace",
+                fontSize: 10,
+                textAlign: "left",
+                overflowWrap: "anywhere",
+              }}
+            >
+              {path}
+            </button>
+          )) : (
+            <span style={{ color: "var(--muted)", fontFamily: "'DM Sans', sans-serif", fontSize: 11 }}>
+              None
+            </span>
+          )}
+        </div>
+      </details>
+    );
+  }
 
   return (
     <div
@@ -298,6 +351,28 @@ export default function NodeDetail({
                 { label: "Outbound", value: outbound },
               ]}
             />
+          </div>
+          {renderPathList("Imports", directImports)}
+          {renderPathList("Imported by", directImporters)}
+          <div style={{ padding: "10px 14px", borderBottom: "1px solid var(--border-soft)" }}>
+            <button
+              type="button"
+              onClick={() => onHighlightSet?.(blastRadius)}
+              style={{
+                width: "100%",
+                padding: "7px 9px",
+                border: "1px solid var(--border)",
+                borderRadius: 6,
+                background: "var(--selected-bg)",
+                color: "var(--fg-dim)",
+                cursor: "pointer",
+                fontFamily: "'DM Sans', sans-serif",
+                fontSize: 12,
+                textAlign: "left",
+              }}
+            >
+              Blast radius ({dependents.length})
+            </button>
           </div>
 
           {/* AI Analysis */}
