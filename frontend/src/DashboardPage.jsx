@@ -214,10 +214,11 @@ const exportButtonStyle = {
   boxShadow: "var(--shadow-md)",
 };
 
-export default function DashboardPage({ data, onReset }) {
+export default function DashboardPage({ data, onReset, aiEnabled }) {
   const [activeTab, setActiveTab]     = useState("overview");
   const [selectedNode, setSelectedNode] = useState(null);
   const [highlightSet, setHighlightSet] = useState(null);
+  const [analysisCache, setAnalysisCache] = useState({});
   const [exportToast, setExportToast] = useState("");
   const [exportToastError, setExportToastError] = useState(false);
   const exportToastTimeout = useRef(null);
@@ -249,6 +250,9 @@ export default function DashboardPage({ data, onReset }) {
   const selectPath = (path) => {
     const node = data.nodes.find((item) => item.path === path);
     if (node) selectNode(node);
+  };
+  const cacheAnalysis = (path, analysis) => {
+    setAnalysisCache((cache) => ({ ...cache, [path]: analysis }));
   };
   const highlightPaths = (paths) => {
     setHighlightSet(new Set(paths));
@@ -589,6 +593,9 @@ export default function DashboardPage({ data, onReset }) {
             repoName={data.repo_name}
             repoBranch={data.default_branch}
             repoCommitSha={data.commit_sha}
+            aiEnabled={aiEnabled}
+            analysisCache={analysisCache}
+            onAnalysisCacheChange={cacheAnalysis}
             onClose={() => setSelectedNode(null)}
             onSelectPath={selectPath}
             onHighlightSet={highlightPaths}
@@ -614,6 +621,9 @@ export default function DashboardPage({ data, onReset }) {
             repoName={data.repo_name}
             repoBranch={data.default_branch}
             repoCommitSha={data.commit_sha}
+            aiEnabled={aiEnabled}
+            analysisCache={analysisCache}
+            onAnalysisCacheChange={cacheAnalysis}
             onClose={() => setSelectedNode(null)}
             onSelectPath={selectPath}
             onHighlightSet={highlightPaths}

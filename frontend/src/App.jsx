@@ -236,6 +236,7 @@ export default function App() {
   });
   const [pollStage, setPollStage] = useState("fetching");
   const [data, setData] = useState(null);
+  const [aiEnabled, setAiEnabled] = useState(false);
   const [analysisError, setAnalysisError] = useState("");
   const [failureMessage, setFailureMessage] = useState("");
   const [retryUrl, setRetryUrl] = useState("");
@@ -243,6 +244,24 @@ export default function App() {
   const pollRef = useRef(null);
   const routeGenerationRef = useRef(0);
   const routeActionsRef = useRef(null);
+
+  useEffect(() => {
+    let active = true;
+    apiFetch("/health")
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Could not check AI availability");
+        return response.json();
+      })
+      .then((health) => {
+        if (active) setAiEnabled(health.ai_enabled === true);
+      })
+      .catch(() => {
+        if (active) setAiEnabled(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const analyze = async (url, isCurrent = () => true) => {
     const result = normalizeRepoInput(url);
@@ -642,7 +661,7 @@ export default function App() {
       `}</style>
       {view === "home" && <HomePage onAnalyze={analyze} onOpenRepo={openReadyRepo} loading={loading} externalError={analysisError} onClearError={() => setAnalysisError("")} initialUrl={retryUrl} />}
       {view === "loading" && <LoadingPage repoName={repoName} stage={pollStage} />}
-      {view === "dashboard" && data && <DashboardPage data={data} onReset={reset} />}
+      {view === "dashboard" && data && <DashboardPage data={data} onReset={reset} aiEnabled={aiEnabled} />}
       {view === "error" && (
         <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "2rem", background: "var(--bg)", textAlign: "center" }}>
           <div style={{ maxWidth: 480 }}>

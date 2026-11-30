@@ -163,6 +163,19 @@ def test_repo_read_limit_does_not_limit_health(client, monkeypatch):
     assert health_response.status_code == 200
 
 
+@pytest.mark.parametrize(
+    ("api_key", "expected_enabled"),
+    [(None, False), ("test-groq-key", True)],
+)
+def test_health_reports_ai_availability(client, monkeypatch, api_key, expected_enabled):
+    monkeypatch.setattr(main_module.settings, "GROQ_API_KEY", api_key)
+
+    response = client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json()["ai_enabled"] is expected_enabled
+
+
 def test_slow_github_metadata_does_not_block_health(client, monkeypatch):
     metadata_started = threading.Event()
 

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { getLangColor, COMPLEXITY_COLOR } from "../../utils/lang";
 import { apiFetch } from "../../utils/api";
 import { buildAdjacency, transitiveDependents } from "../../utils/graph";
+import { getAnalysisError } from "../../utils/analysisErrors";
 import SourceView from "./SourceView";
 
 function Badge({ children, color = "var(--surface-soft)", textColor = "var(--fg-dim)" }) {
@@ -67,6 +68,9 @@ export default function NodeDetail({
   repoName,
   repoBranch,
   repoCommitSha,
+  aiEnabled,
+  analysisCache = {},
+  onAnalysisCacheChange,
   onClose,
   onSelectPath,
   onHighlightSet,
@@ -74,9 +78,9 @@ export default function NodeDetail({
   const [tab, setTab] = useState("info");
   const [content, setContent] = useState(null);
   const [loadingContent, setLoadingContent] = useState(false);
-  const [analysis, setAnalysis] = useState(null);
   const [loadingAnalysis, setLoadingAnalysis] = useState(false);
   const [analysisError, setAnalysisError] = useState(null);
+  const [analysisRateLimited, setAnalysisRateLimited] = useState(false);
   const [showSummaryDetail, setShowSummaryDetail] = useState(false);
 
   if (!node) return null;
@@ -109,9 +113,10 @@ export default function NodeDetail({
   }
 
   async function fetchAnalysis() {
-    if (analysis !== null || (node.ai_summary && node.ai_summary_detail)) return;
+    if (!aiEnabled || analysisCache[node.path] || (node.ai_summary && node.ai_summary_detail)) return;
     setLoadingAnalysis(true);
     setAnalysisError(null);
+    setAnalysisRateLimited(false);
 
     const doFetch = async () => {
       return apiFetch(`/files/analyze`, {
@@ -131,13 +136,16 @@ export default function NodeDetail({
       }
 
       if (!res.ok) {
-        throw new Error("Analysis failed");
+        const error = await getAnalysisError(res);
+        setAnalysisError(error.message);
+        setAnalysisRateLimited(error.rateLimited);
+        return;
       }
 
       const data = await res.json();
-      setAnalysis(data);
-    } catch {
-      setAnalysisError("Analysis failed — try again later.");
+      onAnalysisCacheChange?.(node.path, data);
+    } catch (error) {
+      setAnalysisError(error instanceof Error ? error.message : "Analysis failed");
     } finally {
       setLoadingAnalysis(false);
     }
@@ -161,7 +169,7 @@ export default function NodeDetail({
     document.getElementById(`file-detail-tab-${nextTab}`)?.focus();
   }
 
-  const effectiveAnalysis = analysis || (node.ai_summary ? {
+  const effectiveAnalysis = analysisCache[node.path] || (node.ai_summary ? {
     ai_summary: node.ai_summary,
     ai_summary_detail: node.ai_summary_detail,
     ai_complexity: node.ai_complexity,
@@ -471,7 +479,28 @@ export default function NodeDetail({
                 )}
               </div>
             )}
-            {!effectiveAnalysis && !loadingAnalysis && !analysisError && (
+            {!effectiveAnalysis && !loadingAnalysis && analysisError && !analysisRateLimited && aiEnabled && (
+              <button
+                type="button"
+                onClick={fetchAnalysis}
+                style={{
+                  marginTop: 8,
+                  background: "var(--selected-bg)",
+                  border: "1px solid var(--border)",
+                  borderRadius: 7,
+                  padding: "7px 12px",
+                  fontFamily: "'DM Sans', sans-serif",
+                  fontSize: 12,
+                  color: "var(--fg-dim)",
+                  cursor: "pointer",
+                  width: "100%",
+                  textAlign: "left",
+                }}
+              >
+                Try again
+              </button>
+            )}
+            {!effectiveAnalysis && !loadingAnalysis && !analysisError && aiEnabled && (
               <button
                 type="button"
                 onClick={fetchAnalysis}

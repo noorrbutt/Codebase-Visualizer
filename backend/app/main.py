@@ -125,8 +125,13 @@ def handle_ai_service(request: Request, exc: AIServiceError) -> JSONResponse:
 
 
 @app.get("/health")
-def health() -> dict[str, str]:
-    return {"status": "ok", "version": "0.1.0", "env": settings.APP_ENV}
+def health() -> dict[str, str | bool]:
+    return {
+        "status": "ok",
+        "version": "0.1.0",
+        "env": settings.APP_ENV,
+        "ai_enabled": bool(settings.GROQ_API_KEY),
+    }
 
 
 @app.get("/health/ready")
