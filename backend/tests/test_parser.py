@@ -67,8 +67,12 @@ def test_parse_js_imports():
     [
         (".js", "javascript"),
         (".jsx", "javascript"),
+        (".mjs", "javascript"),
+        (".cjs", "javascript"),
         (".ts", "typescript"),
         (".tsx", "typescript"),
+        (".mts", "typescript"),
+        (".cts", "typescript"),
     ],
 )
 def test_parse_javascript_and_typescript_extensions(extension, expected_language):
@@ -87,6 +91,32 @@ def test_parse_js_dynamic_import_and_ignores_comment_imports():
     )["imports"]
 
     assert imports == ["./Page"]
+
+
+def test_parse_js_ignores_import_keywords_inside_string_literals():
+    imports = CodeParser().parse(
+        "src/App.mjs",
+        'const example = "from \'./fake\' import \'./fake2\'";\n'
+        'import "./real";\n'
+        'const module = require("./required");\n'
+        'const page = import("./dynamic");\n',
+    )["imports"]
+
+    assert set(imports) == {"./real", "./required", "./dynamic"}
+
+
+@pytest.mark.parametrize("extension", [".vue", ".svelte"])
+def test_parse_component_scripts_without_scanning_markup(extension):
+    result = CodeParser().parse(
+        f"src/Component{extension}",
+        '<template>import "./template-only"</template>\n'
+        '<script lang="ts">import Component from "./Component"; '
+        'const example = "from \'./fake\'";</script>\n'
+        '<style>.item { color: red; }</style>',
+    )
+
+    assert result["language"] == "javascript"
+    assert result["imports"] == ["./Component"]
 
 
 def test_parse_relative_import_resolution():

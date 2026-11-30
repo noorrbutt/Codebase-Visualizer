@@ -19,12 +19,15 @@ class CodeParser:
         if extension == ".py":
             language = "python"
             imports = self._parse_python(content)
-        elif extension in {".ts", ".tsx"}:
+        elif extension in {".ts", ".tsx", ".mts", ".cts"}:
             language = "typescript"
             imports = self._parse_js_ts(content)
-        elif extension in {".js", ".jsx"}:
+        elif extension in {".js", ".jsx", ".mjs", ".cjs"}:
             language = "javascript"
             imports = self._parse_js_ts(content)
+        elif extension in {".vue", ".svelte"}:
+            language = "javascript"
+            imports = self._parse_component_script(content)
         elif extension == ".html":
             language = "html"
             imports = self._parse_html(content)
@@ -124,20 +127,59 @@ class CodeParser:
     def _parse_js_ts(self, content: str) -> list[str]:
         imports: list[str] = []
         content = self._strip_js_comments(content)
+        code = self._strip_js_string_literals(content)
         patterns = [
-            re.compile(r"from\s+[\'\"]([^\'\"]+)[\'\"]"),
-            re.compile(r"import\s+[\'\"]([^\'\"]+)[\'\"]"),
-            re.compile(r"require\(\s*[\'\"]([^\'\"]+)[\'\"]\s*\)"),
-            re.compile(r"\bimport\(\s*[\'\"]([^\'\"]+)[\'\"]\s*\)"),
+            re.compile(r"\bfrom\s+(['\"])[^'\"\r\n]*\1"),
+            re.compile(r"\bimport\s+(['\"])[^'\"\r\n]*\1"),
+            re.compile(r"\brequire\(\s*(['\"])[^'\"\r\n]*\1\s*\)"),
+            re.compile(r"\bimport\(\s*(['\"])[^'\"\r\n]*\1\s*\)"),
         ]
 
         for pattern in patterns:
-            for match in pattern.finditer(content):
-                source = match.group(1).strip()
+            for match in pattern.finditer(code):
+                source_start = match.start(1) + 1
+                source_end = code.find(match.group(1), source_start)
+                source = content[source_start:source_end].strip()
                 if source:
                     imports.append(source)
 
         return list(dict.fromkeys(imports))
+
+    def _parse_component_script(self, content: str) -> list[str]:
+        scripts = re.findall(
+            r"<script\b[^>]*>(.*?)</script\s*>",
+            content,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        return self._parse_js_ts("\n".join(scripts))
+
+    def _strip_js_string_literals(self, content: str) -> str:
+        result: list[str] = []
+        index = 0
+        quote: str | None = None
+
+        while index < len(content):
+            char = content[index]
+
+            if quote is not None:
+                if char == "\\" and index + 1 < len(content):
+                    result.append(" ")
+                    index += 1
+                    result.append("\n" if content[index] == "\n" else " ")
+                elif char == quote:
+                    quote = None
+                    result.append(char)
+                else:
+                    result.append("\n" if char == "\n" else " ")
+                index += 1
+                continue
+
+            if char in {"'", '"', "`"}:
+                quote = char
+            result.append(char)
+            index += 1
+
+        return "".join(result)
 
     def _strip_js_comments(self, content: str) -> str:
         result: list[str] = []

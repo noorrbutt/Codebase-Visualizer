@@ -197,7 +197,7 @@ def _resolve_relative_import(
     if key in module_map:
         return module_map[key]
 
-    for extension in [".py", ".js", ".jsx", ".ts", ".tsx", ".html", ".css", ".md"]:
+    for extension in _MODULE_EXTENSION_PRIORITY:
         candidate_key = ".".join(resolved.with_suffix(extension).with_suffix("").parts)
         if candidate_key in module_map:
             return module_map[candidate_key]
@@ -249,7 +249,7 @@ def _normalize_import(import_value: str) -> str:
     if import_value.startswith(("./", "../")):
         return import_value
     import_normalized = import_value.replace("/", ".")
-    if import_normalized.endswith((".js", ".jsx", ".ts", ".tsx", ".py", ".html", ".css", ".md")):
+    if Path(import_normalized).suffix.lower() in _MODULE_EXTENSION_PRIORITY:
         import_normalized = Path(import_normalized).with_suffix("")
         return ".".join(import_normalized.parts)
     return import_normalized
@@ -258,7 +258,22 @@ def _normalize_import(import_value: str) -> str:
 _MODULE_EXTENSION_PRIORITY = {
     extension: priority
     for priority, extension in enumerate(
-        (".tsx", ".ts", ".jsx", ".js", ".py", ".html", ".css", ".md")
+        (
+            ".tsx",
+            ".ts",
+            ".mts",
+            ".cts",
+            ".jsx",
+            ".js",
+            ".mjs",
+            ".cjs",
+            ".vue",
+            ".svelte",
+            ".py",
+            ".html",
+            ".css",
+            ".md",
+        )
     )
 }
 

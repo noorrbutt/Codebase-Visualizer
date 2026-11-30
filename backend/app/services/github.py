@@ -21,7 +21,22 @@ from app.exceptions import (
 from app.logging import get_logger
 
 logger = get_logger(__name__)
-SUPPORTED_EXTENSIONS = {".py", ".js", ".jsx", ".ts", ".tsx", ".html", ".css", ".md"}
+SUPPORTED_EXTENSIONS = {
+    ".py",
+    ".js",
+    ".jsx",
+    ".mjs",
+    ".cjs",
+    ".ts",
+    ".tsx",
+    ".mts",
+    ".cts",
+    ".vue",
+    ".svelte",
+    ".html",
+    ".css",
+    ".md",
+}
 MAX_FILE_SIZE_BYTES = 102_400
 DEFAULT_MAX_REPO_FILES = 300
 _RETRY_ATTEMPTS = 3

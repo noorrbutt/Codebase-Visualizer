@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import random
 
+import pytest
+
 from app.api.routes.repos import (
     _build_edges,
     _parse_typescript_aliases,
+    _normalize_import,
     _resolve_python_absolute_import,
     _resolve_python_relative_import,
     _resolve_relative_import,
@@ -34,6 +37,22 @@ def test_build_edges_resolves_extension_fallback_and_index_files():
 
     assert any(edge.source == "src/App.jsx" and edge.target == "src/components/Header.jsx" for edge in edges)
     assert any(edge.source == "src/App.jsx" and edge.target == "src/utils/index.ts" for edge in edges)
+
+
+@pytest.mark.parametrize(
+    "extension", [".mjs", ".cjs", ".mts", ".cts", ".vue", ".svelte"]
+)
+def test_build_edges_resolves_new_module_extensions(extension):
+    source = "src/App.jsx"
+    target = f"src/Feature{extension}"
+    import_path = f"./Feature{extension}"
+    parsed = {source: [import_path], target: []}
+
+    edges = _build_edges(parsed)
+
+    assert [(edge.source, edge.target) for edge in edges] == [(source, target)]
+    assert _normalize_import(f"src/Feature{extension}") == "src.Feature"
+    assert _resolve_relative_import(source, import_path, {target: target}) == target
 
 
 def test_build_edges_prefers_exact_extensions_and_is_deterministic():

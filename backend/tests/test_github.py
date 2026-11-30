@@ -160,6 +160,27 @@ def test_get_file_tree_filters_path_prefix_before_applying_cap(monkeypatch):
     assert files.discovered_files == 3
 
 
+def test_get_file_tree_includes_new_javascript_and_component_extensions(monkeypatch):
+    service = GithubService()
+    extensions = [".mjs", ".cjs", ".mts", ".cts", ".vue", ".svelte"]
+    payload = {
+        "tree": [
+            {"type": "blob", "path": f"src/Component{extension}", "size": 20}
+            for extension in extensions
+        ]
+    }
+    monkeypatch.setattr(
+        "app.services.github.requests.get",
+        lambda *args, **kwargs: DummyResponse(200, payload),
+    )
+
+    files = service.get_file_tree("octocat", "hello-world", "main")
+
+    assert {item["path"].rsplit(".", 1)[-1] for item in files} == {
+        extension[1:] for extension in extensions
+    }
+
+
 def test_get_file_content_returns_raw_text(monkeypatch):
     service = GithubService()
 
