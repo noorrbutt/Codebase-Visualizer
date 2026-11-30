@@ -17,6 +17,8 @@ class Repository(Base):
     total_files = Column(Integer, nullable=False, default=0)
     discovered_files = Column(Integer, nullable=True)
     skipped_files = Column(Integer, nullable=True)
+    progress_done = Column(Integer, nullable=True)
+    progress_total = Column(Integer, nullable=True)
     truncated = Column(Boolean, nullable=False, default=False, server_default=false())
     summary = Column(Text, nullable=True)
     status = Column(String, nullable=False, default="parsing")

@@ -146,6 +146,8 @@ def test_repo_status_includes_error_message(client):
         "status": "failed",
         "error": "Repository not found: https://github.com/octocat/hello-world",
         "stage": None,
+        "progress_done": None,
+        "progress_total": None,
     }
 
 
@@ -295,7 +297,13 @@ def test_analyze_status_and_detail_flow(client, monkeypatch):
     detail_response = client.get(f"/repos/{repo_id}", headers={"X-API-Key": "test-api-key"})
 
     assert status_response.status_code == 200
-    assert status_response.json() == {"status": "ready", "error": None, "stage": None}
+    assert status_response.json() == {
+        "status": "ready",
+        "error": None,
+        "stage": None,
+        "progress_done": None,
+        "progress_total": None,
+    }
     assert detail_response.status_code == 200
     assert detail_response.json()["updated_at"] is not None
     assert detail_response.json()["nodes"][0]["path"] == "src/app.py"
@@ -303,6 +311,32 @@ def test_analyze_status_and_detail_flow(client, monkeypatch):
     assert detail_response.json()["metrics"]["top_fan_out"] == [
         {"path": "src/app.py", "count": 1}
     ]
+
+
+def test_repo_status_includes_file_fetch_progress(client):
+    with database_module.SessionLocal() as db:
+        repo = Repository(
+            owner="octocat",
+            repo_name="progress",
+            github_url="https://github.com/octocat/progress",
+            default_branch="main",
+            status="parsing",
+            stage="fetching",
+            progress_done=20,
+            progress_total=47,
+        )
+        db.add(repo)
+        db.commit()
+        repo_id = repo.id
+
+    response = client.get(
+        f"/repos/{repo_id}/status",
+        headers={"X-API-Key": "test-api-key"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["progress_done"] == 20
+    assert response.json()["progress_total"] == 47
 
 
 def test_get_repo_by_name_is_case_insensitive_and_returns_graph(client):
@@ -544,7 +578,7 @@ def test_rebuild_preserves_ai_fields_for_unchanged_files(client, monkeypatch):
     monkeypatch.setattr(
         repos_module.github_service,
         "fetch_files_concurrent",
-        lambda owner, repo_name, ref, file_paths: (
+        lambda owner, repo_name, ref, file_paths, **kwargs: (
             ({"src/app.py": "one\\ntwo\\n"}, [])
             if ref == commit_sha
             else ({}, [])
@@ -1143,7 +1177,14 @@ def test_repo_analysis_timeout_stores_timeout_message(client, monkeypatch):
     cancel_events = []
     released_tokens = []
 
-    def blocked_fetch(owner, repo_name, commit_sha, file_paths, cancel_event=None):
+    def blocked_fetch(
+        owner,
+        repo_name,
+        commit_sha,
+        file_paths,
+        cancel_event=None,
+        progress_callback=None,
+    ):
         cancel_events.append(cancel_event)
         fetch_started.set()
         assert cancel_event is not None
@@ -1342,7 +1383,7 @@ def test_build_repo_analysis_marks_ready_when_ai_summary_fails(client, monkeypat
         observed_stages.append(get_stage())
         return [{"path": "src/app.py"}]
 
-    def fetch_files(owner, repo_name, branch, file_paths):
+    def fetch_files(owner, repo_name, branch, file_paths, **kwargs):
         assert branch == commit_sha
         observed_stages.append(get_stage())
         return {"src/app.py": "print('hi')"}, []
@@ -1467,7 +1508,7 @@ def test_analysis_fetch_failure_threshold(
     monkeypatch.setattr(
         repos_module.github_service,
         "fetch_files_concurrent",
-        lambda *args: (contents, failed_paths),
+        lambda *args, **kwargs: (contents, failed_paths),
     )
     monkeypatch.setattr(
         repos_module.github_service, "get_typescript_config", lambda *args: None
@@ -1555,7 +1596,7 @@ def test_build_repo_analysis_fails_without_supported_files(client, monkeypatch):
     monkeypatch.setattr(
         repos_module.github_service,
         "fetch_files_concurrent",
-        lambda *args: (fetch_calls.append(args), []),
+        lambda *args, **kwargs: (fetch_calls.append(args), []),
     )
     monkeypatch.setattr(
         repos_module.ai_service,
@@ -1669,7 +1710,7 @@ def test_build_repo_analysis_uses_readme_manifest_and_top_files(client, monkeypa
     monkeypatch.setattr(
         repos_module.github_service,
         "fetch_files_concurrent",
-        lambda *args: (contents, []),
+        lambda *args, **kwargs: (contents, []),
     )
     monkeypatch.setattr(
         repos_module.github_service,
@@ -1745,7 +1786,7 @@ def test_build_repo_analysis_uses_tsconfig_aliases_for_edges(client, monkeypatch
     monkeypatch.setattr(
         repos_module.github_service,
         "fetch_files_concurrent",
-        lambda *args: (contents, []),
+        lambda *args, **kwargs: (contents, []),
     )
     monkeypatch.setattr(
         repos_module.github_service,

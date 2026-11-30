@@ -210,6 +210,29 @@ def test_fetch_files_concurrent_returns_failed_paths(monkeypatch):
     assert failed_paths == ["src/missing.py"]
 
 
+def test_fetch_files_concurrent_reports_progress_every_ten_files(monkeypatch):
+    service = GithubService()
+    progress = []
+
+    def fake_get_file_content(self, owner, repo, branch, path):
+        return "content"
+
+    monkeypatch.setattr(GithubService, "get_file_content", fake_get_file_content)
+
+    paths = [f"src/file_{index}.py" for index in range(23)]
+    contents, failed_paths = service.fetch_files_concurrent(
+        "octocat",
+        "hello-world",
+        "main",
+        paths,
+        progress_callback=lambda done, total: progress.append((done, total)),
+    )
+
+    assert len(contents) == len(paths)
+    assert failed_paths == []
+    assert progress == [(10, 23), (20, 23), (23, 23)]
+
+
 @pytest.mark.parametrize("status_code", [403, 429])
 def test_fetch_files_concurrent_raises_rate_limit_for_forbidden_responses(
     monkeypatch, status_code

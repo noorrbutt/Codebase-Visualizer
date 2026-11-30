@@ -16,18 +16,25 @@ describe("pollRepoStatus", () => {
 
   it("reports status and stops polling after the repository is ready", async () => {
     vi.useFakeTimers();
-    apiFetch.mockResolvedValue(response({ status: "ready", stage: "complete" }));
+    apiFetch.mockResolvedValue(response({
+      status: "ready",
+      stage: "complete",
+      progress_done: 25,
+      progress_total: 25,
+    }));
     const onStatus = vi.fn();
+    const onProgress = vi.fn();
     const onReady = vi.fn();
     const onError = vi.fn();
 
-    pollRepoStatus(17, { onStatus, onReady, onError });
+    pollRepoStatus(17, { onStatus, onProgress, onReady, onError });
     await vi.advanceTimersByTimeAsync(3000);
     await vi.advanceTimersByTimeAsync(6000);
 
     expect(apiFetch).toHaveBeenCalledTimes(1);
     expect(apiFetch).toHaveBeenCalledWith("/repos/17/status");
     expect(onStatus).toHaveBeenCalledWith("ready", "complete");
+    expect(onProgress).toHaveBeenCalledWith(25, 25);
     expect(onReady).toHaveBeenCalledOnce();
     expect(onError).not.toHaveBeenCalled();
   });

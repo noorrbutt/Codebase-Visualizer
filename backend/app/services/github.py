@@ -5,6 +5,7 @@ import time
 import threading
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, timezone
+from typing import Callable
 from urllib.parse import urlparse
 import urllib.parse
 
@@ -361,9 +362,11 @@ class GithubService:
         ref: str,
         paths: list[str],
         cancel_event: threading.Event | None = None,
+        progress_callback: Callable[[int, int], None] | None = None,
     ) -> tuple[dict[str, str], list[str]]:
         contents: dict[str, str] = {}
         failed_paths: set[str] = set()
+        completed_count = 0
         logger.info("Fetching {} files concurrently", len(paths))
 
         with ThreadPoolExecutor(max_workers=10) as executor:
@@ -423,6 +426,11 @@ class GithubService:
                     except Exception as exc:
                         logger.warning("Unexpected failure while fetching {}: {}", path, exc)
                         failed_paths.add(path)
+                    completed_count += 1
+                    if progress_callback and (
+                        completed_count % 10 == 0 or completed_count == len(paths)
+                    ):
+                        progress_callback(completed_count, len(paths))
                     submit_next()
 
         logger.info(

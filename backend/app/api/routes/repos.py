@@ -558,6 +558,22 @@ def _set_repo_analysis_stage(repo_id: int, stage: str) -> None:
         db.close()
 
 
+def _update_repo_fetch_progress(repo_id: int, progress_done: int, progress_total: int) -> None:
+    db = SessionLocal()
+    try:
+        repo = db.get(Repository, repo_id)
+        if repo is None:
+            return
+        repo.progress_done = progress_done
+        repo.progress_total = progress_total
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
 def _get_or_store_repo_commit_sha(
     repo_id: int, owner: str, repo_name: str, branch: str
 ) -> str:
@@ -841,6 +857,8 @@ def _create_repo_analysis_record(
             repo.stage = None
             repo.error_message = None
             repo.skipped_files = None
+            repo.progress_done = None
+            repo.progress_total = None
         else:
             repo = Repository(
                 github_url=repo_key,
@@ -940,6 +958,7 @@ async def _build_repo_analysis(
         file_paths = [item["path"] for item in tree_items]
         discovered_files = getattr(tree_items, "discovered_files", len(tree_items))
         tree_truncated = getattr(tree_items, "truncated", False)
+        await asyncio.to_thread(_update_repo_fetch_progress, repo_id, 0, len(file_paths))
         if not file_paths:
             extension_counts = sorted(
                 getattr(
@@ -961,15 +980,22 @@ async def _build_repo_analysis(
             return
 
         fetch_args = (owner, repo_name, commit_sha, file_paths)
+
+        def update_fetch_progress(done: int, total: int) -> None:
+            _update_repo_fetch_progress(repo_id, done, total)
+
         if cancel_event is None:
             contents, failed_paths = await asyncio.to_thread(
-                github_service.fetch_files_concurrent, *fetch_args
+                github_service.fetch_files_concurrent,
+                *fetch_args,
+                progress_callback=update_fetch_progress,
             )
         else:
             contents, failed_paths = await asyncio.to_thread(
                 github_service.fetch_files_concurrent,
                 *fetch_args,
                 cancel_event=cancel_event,
+                progress_callback=update_fetch_progress,
             )
         if len(failed_paths) * 10 > len(file_paths):
             await asyncio.to_thread(
@@ -1319,11 +1345,19 @@ async def analyze_repo(
     "/{repo_id}/status",
     dependencies=[Depends(_require_api_key), Depends(_enforce_repo_read_limit)],
 )
-def get_repo_status(repo_id: int, db: Session = Depends(get_db)) -> dict[str, str | None]:
+def get_repo_status(
+    repo_id: int, db: Session = Depends(get_db)
+) -> dict[str, str | int | None]:
     repo = db.query(Repository).filter(Repository.id == repo_id).first()
     if repo is None:
         raise HTTPException(status_code=404, detail="Repository not found")
-    return {"status": repo.status, "error": repo.error_message, "stage": repo.stage}
+    return {
+        "status": repo.status,
+        "error": repo.error_message,
+        "stage": repo.stage,
+        "progress_done": repo.progress_done,
+        "progress_total": repo.progress_total,
+    }
 
 
 @router.get(

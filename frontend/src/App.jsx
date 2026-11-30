@@ -174,12 +174,18 @@ function HomePage({ onAnalyze, onOpenRepo, loading, externalError, onClearError,
 }
 
 
-function LoadingPage({ repoName, stage }) {
+function LoadingPage({ repoName, stage, progressDone, progressTotal, serverResponded }) {
   const [dots, setDots] = useState(0);
+  const [showWakeupMessage, setShowWakeupMessage] = useState(false);
   useEffect(() => {
     const t = setInterval(() => setDots((d) => (d + 1) % 4), 400);
     return () => clearInterval(t);
   }, []);
+  useEffect(() => {
+    if (serverResponded) return undefined;
+    const timeout = setTimeout(() => setShowWakeupMessage(true), 8000);
+    return () => clearTimeout(timeout);
+  }, [serverResponded]);
 
   const stages = ["fetching", "parsing", "summarizing"];
   const currentStageIndex = stages.indexOf(stage);
@@ -207,6 +213,24 @@ function LoadingPage({ repoName, stage }) {
           <h2 style={{ fontFamily: "'Instrument Serif', Georgia, serif", fontSize: 22, fontWeight: 400, color: "var(--fg)", margin: "0 0 2rem" }}>
             {repoName || "repository"}{"...".slice(0, dots + 1)}
           </h2>
+          {progressTotal > 0 && Number.isFinite(progressDone) && (
+            <div style={{ margin: "0 auto 1.5rem", maxWidth: 340, textAlign: "left" }}>
+              <progress
+                aria-label="File-fetch progress"
+                max={progressTotal}
+                value={Math.min(progressDone, progressTotal)}
+                style={{ display: "block", width: "100%", height: 8, accentColor: "var(--fg)" }}
+              />
+              <p style={{ margin: "6px 0 0", color: "var(--muted)", fontFamily: "'DM Sans', sans-serif", fontSize: 12 }}>
+                {progressDone} of {progressTotal} files
+              </p>
+            </div>
+          )}
+          {showWakeupMessage && !serverResponded && (
+            <p role="status" style={{ margin: "0 0 1.5rem", color: "var(--muted)", fontFamily: "'DM Sans', sans-serif", fontSize: 12 }}>
+              Server may be waking up
+            </p>
+          )}
         </div>
         <div style={{ textAlign: "left" }}>
           {steps.map((s, i) => (
@@ -235,6 +259,10 @@ export default function App() {
     return repoPath ? `${repoPath.owner}/${repoPath.repo}` : "";
   });
   const [pollStage, setPollStage] = useState("fetching");
+  const [fileProgress, setFileProgress] = useState({ done: null, total: null });
+  const [serverResponded, setServerResponded] = useState(
+    () => !parseRepoPath(window.location.pathname),
+  );
   const [data, setData] = useState(null);
   const [aiEnabled, setAiEnabled] = useState(false);
   const [analysisError, setAnalysisError] = useState("");
@@ -285,6 +313,8 @@ export default function App() {
     const [, owner, repo] = new URL(normalizedUrl).pathname.split("/");
     setLoading(true);
     setView("loading");
+    setServerResponded(false);
+    setFileProgress({ done: null, total: null });
     setRetryUrl(normalizedUrl);
     setFailureMessage("");
     setRepoName(`${owner}/${repo}`);
@@ -297,6 +327,7 @@ export default function App() {
         body: JSON.stringify({ github_url: normalizedUrl }),
       });
       if (!isCurrent()) return;
+      setServerResponded(true);
       if (res.status === 409) {
         const existingRes = await apiFetch(
           `/repos/by-name/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
@@ -349,6 +380,7 @@ export default function App() {
   const fetchRepo = async (id, pushHistory = true, isCurrent = () => true) => {
     try {
       const res = await apiFetch(`/repos/${id}`);
+      if (isCurrent()) setServerResponded(true);
       if (!res.ok) throw new Error("Could not load repository");
       const json = await res.json();
       if (!isCurrent()) return;
@@ -370,6 +402,8 @@ export default function App() {
   const openReadyRepo = (repo) => {
     setLoading(true);
     setView("loading");
+    setServerResponded(false);
+    setFileProgress({ done: null, total: null });
     setRepoName(`${repo.owner}/${repo.repo_name}`);
     setAnalysisError("");
     fetchRepo(repo.id);
@@ -459,7 +493,17 @@ export default function App() {
     pollRef.current?.();
     pollRef.current = pollRepoStatus(id, {
       onStatus: (_status, stage) => {
-        if (isCurrent()) setPollStage(stage);
+        if (isCurrent()) {
+          setPollStage(stage);
+          setServerResponded(true);
+        }
+      },
+      onProgress: (done, total) => {
+        if (!isCurrent()) return;
+        setFileProgress({
+          done: Number.isFinite(done) ? done : null,
+          total: Number.isFinite(total) ? total : null,
+        });
       },
       onReady: () => fetchRepo(id, true, isCurrent),
       onError: (message) => {
@@ -491,11 +535,14 @@ export default function App() {
       if (repoPath) {
         setLoading(true);
         setView("loading");
+        setServerResponded(false);
+        setFileProgress({ done: null, total: null });
         setRepoName(`${repoPath.owner}/${repoPath.repo}`);
         setAnalysisError("");
         setFailureMessage("");
       } else {
         setView("home");
+        setServerResponded(true);
         setData(null);
         setLoading(false);
         setRepoName("");
@@ -522,6 +569,7 @@ export default function App() {
     apiFetch(`/repos/by-name/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`)
       .then(async (response) => {
         if (!isCurrent()) return;
+        setServerResponded(true);
         if (response.status === 404) {
           await routeActionsRef.current.analyze(`https://github.com/${owner}/${repo}`, isCurrent);
           return;
@@ -755,7 +803,15 @@ export default function App() {
         }
       `}</style>
       {view === "home" && <HomePage onAnalyze={analyze} onOpenRepo={openReadyRepo} loading={loading} externalError={analysisError} onClearError={() => setAnalysisError("")} initialUrl={retryUrl} />}
-      {view === "loading" && <LoadingPage repoName={repoName} stage={pollStage} />}
+      {view === "loading" && (
+        <LoadingPage
+          repoName={repoName}
+          stage={pollStage}
+          progressDone={fileProgress.done}
+          progressTotal={fileProgress.total}
+          serverResponded={serverResponded}
+        />
+      )}
       {view === "dashboard" && data && (
         <DashboardPage
           data={data}
