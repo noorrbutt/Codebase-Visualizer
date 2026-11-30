@@ -53,6 +53,7 @@ class AnalyzeResponse(BaseModel):
     owner: str
     default_branch: str
     commit_sha: str | None = None
+    updated_at: datetime | None = None
     status: str
     summary: str | None
     total_files: int

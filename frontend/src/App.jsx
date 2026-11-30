@@ -238,11 +238,14 @@ export default function App() {
   const [data, setData] = useState(null);
   const [aiEnabled, setAiEnabled] = useState(false);
   const [analysisError, setAnalysisError] = useState("");
+  const [reanalysisError, setReanalysisError] = useState("");
+  const [reanalyzing, setReanalyzing] = useState(false);
   const [failureMessage, setFailureMessage] = useState("");
   const [retryUrl, setRetryUrl] = useState("");
   const [pathname, setPathname] = useState(() => window.location.pathname);
   const pollRef = useRef(null);
   const routeGenerationRef = useRef(0);
+  const reanalysisGenerationRef = useRef(0);
   const routeActionsRef = useRef(null);
 
   useEffect(() => {
@@ -366,6 +369,86 @@ export default function App() {
     fetchRepo(repo.id);
   };
 
+  const reanalyze = async () => {
+    if (!data || reanalyzing) return;
+    pollRef.current?.();
+    pollRef.current = null;
+    const generation = ++reanalysisGenerationRef.current;
+    const isCurrent = () => reanalysisGenerationRef.current === generation;
+    const githubUrl = `https://github.com/${encodeURIComponent(data.owner)}/${encodeURIComponent(data.repo_name)}`;
+
+    setReanalysisError("");
+    setReanalyzing(true);
+
+    const refreshRepo = async (repoId) => {
+      try {
+        const response = await apiFetch(`/repos/${repoId}`);
+        if (!response.ok) {
+          const body = await response.json().catch(() => null);
+          throw new Error(errorMessage({
+            ...body,
+            message: body?.message || response.statusText,
+          }));
+        }
+        const repo = await response.json();
+        if (isCurrent()) {
+          setData(repo);
+          setReanalysisError("");
+        }
+      } catch (error) {
+        if (isCurrent()) {
+          setReanalysisError(error instanceof Error ? error.message : "Could not refresh repository");
+        }
+      } finally {
+        if (isCurrent()) setReanalyzing(false);
+      }
+    };
+
+    try {
+      const response = await apiFetch("/repos/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ github_url: githubUrl, force: true }),
+      });
+      if (!isCurrent()) return;
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        setReanalysisError(errorMessage({
+          ...body,
+          message: body?.message || response.statusText,
+        }));
+        setReanalyzing(false);
+        return;
+      }
+
+      const result = await response.json();
+      if (!isCurrent()) return;
+      if (result.status === "ready") {
+        await refreshRepo(result.id);
+        return;
+      }
+
+      pollRef.current = pollRepoStatus(result.id, {
+        onStatus: () => {},
+        onReady: () => {
+          pollRef.current = null;
+          return refreshRepo(result.id);
+        },
+        onError: (message) => {
+          pollRef.current = null;
+          if (isCurrent()) {
+            setReanalyzing(false);
+            setReanalysisError(message);
+          }
+        },
+      });
+    } catch (error) {
+      if (!isCurrent()) return;
+      setReanalyzing(false);
+      setReanalysisError(error instanceof Error ? error.message : "Could not re-analyze repository");
+    }
+  };
+
   const startPolling = (id, isCurrent = () => true) => {
     pollRef.current?.();
     pollRef.current = pollRepoStatus(id, {
@@ -392,8 +475,11 @@ export default function App() {
       const currentPath = window.location.pathname;
       const repoPath = parseRepoPath(currentPath);
       routeGenerationRef.current += 1;
+      reanalysisGenerationRef.current += 1;
       pollRef.current?.();
       pollRef.current = null;
+      setReanalyzing(false);
+      setReanalysisError("");
       setPathname(currentPath);
 
       if (repoPath) {
@@ -468,6 +554,7 @@ export default function App() {
   }, [pathname]);
 
   const reset = () => {
+    reanalysisGenerationRef.current += 1;
     pollRef.current?.();
     pollRef.current = null;
     window.history.pushState(null, "", "/");
@@ -479,6 +566,8 @@ export default function App() {
     setPollStage("fetching");
     setFailureMessage("");
     setRetryUrl("");
+    setReanalyzing(false);
+    setReanalysisError("");
   };
 
   return (
@@ -661,7 +750,16 @@ export default function App() {
       `}</style>
       {view === "home" && <HomePage onAnalyze={analyze} onOpenRepo={openReadyRepo} loading={loading} externalError={analysisError} onClearError={() => setAnalysisError("")} initialUrl={retryUrl} />}
       {view === "loading" && <LoadingPage repoName={repoName} stage={pollStage} />}
-      {view === "dashboard" && data && <DashboardPage data={data} onReset={reset} aiEnabled={aiEnabled} />}
+      {view === "dashboard" && data && (
+        <DashboardPage
+          data={data}
+          onReset={reset}
+          aiEnabled={aiEnabled}
+          onReanalyze={reanalyze}
+          reanalyzing={reanalyzing}
+          reanalysisError={reanalysisError}
+        />
+      )}
       {view === "error" && (
         <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "2rem", background: "var(--bg)", textAlign: "center" }}>
           <div style={{ maxWidth: 480 }}>

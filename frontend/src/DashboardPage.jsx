@@ -214,7 +214,33 @@ const exportButtonStyle = {
   boxShadow: "var(--shadow-md)",
 };
 
-export default function DashboardPage({ data, onReset, aiEnabled }) {
+function formatRelativeTime(value) {
+  if (!value) return null;
+  const timestamp = new Date(value).getTime();
+  if (!Number.isFinite(timestamp)) return null;
+  const elapsedSeconds = Math.max(0, (Date.now() - timestamp) / 1000);
+  if (elapsedSeconds < 60) return "just now";
+
+  const units = [
+    ["year", 31_536_000],
+    ["month", 2_592_000],
+    ["day", 86_400],
+    ["hour", 3_600],
+    ["minute", 60],
+  ];
+  const [unit, secondsPerUnit] = units.find(([, seconds]) => elapsedSeconds >= seconds);
+  return new Intl.RelativeTimeFormat(undefined, { numeric: "auto" })
+    .format(-Math.floor(elapsedSeconds / secondsPerUnit), unit);
+}
+
+export default function DashboardPage({
+  data,
+  onReset,
+  aiEnabled,
+  onReanalyze,
+  reanalyzing,
+  reanalysisError,
+}) {
   const [activeTab, setActiveTab]     = useState("overview");
   const [selectedNode, setSelectedNode] = useState(null);
   const [highlightSet, setHighlightSet] = useState(null);
@@ -237,6 +263,7 @@ export default function DashboardPage({ data, onReset, aiEnabled }) {
 
   const totalLines = data.nodes.reduce((s, n) => s + (n.line_count || 0), 0);
   const connectedCount = new Set(data.edges.flatMap((e) => [e.source, e.target])).size;
+  const analyzedAgo = formatRelativeTime(data.updated_at);
   const selectNode = (node) => {
     setSelectedNode(node);
     setHighlightSet(null);
@@ -304,7 +331,7 @@ export default function DashboardPage({ data, onReset, aiEnabled }) {
           zIndex: 20,
         }}
       >
-        <div className="dashboard-header-brand" style={{ display: "flex", alignItems: "center", gap: 12 }}>
+        <div className="dashboard-header-brand" style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
           <button
             type="button"
             aria-label="Return to repository search"
@@ -331,6 +358,19 @@ export default function DashboardPage({ data, onReset, aiEnabled }) {
           <span style={{ fontFamily: "'DM Mono', monospace", fontSize: 12, color: "var(--muted)" }}>
             {data.owner}/{data.repo_name}
           </span>
+          {data.commit_sha && (
+            <span
+              title={`Commit ${data.commit_sha}`}
+              style={{ fontFamily: "'DM Mono', monospace", fontSize: 10, color: "var(--muted)" }}
+            >
+              {data.commit_sha.slice(0, 7)}
+            </span>
+          )}
+          {analyzedAgo && (
+            <span style={{ fontFamily: "'DM Sans', sans-serif", fontSize: 10, color: "var(--muted)" }}>
+              analyzed {analyzedAgo}
+            </span>
+          )}
           {data.status === "ready" && (
             <span
               style={{
@@ -375,23 +415,59 @@ export default function DashboardPage({ data, onReset, aiEnabled }) {
           ))}
         </div>
 
-        <a
-          href={`https://github.com/${data.owner}/${data.repo_name}`}
-          target="_blank"
-          rel="noreferrer"
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <button
+            type="button"
+            onClick={onReanalyze}
+            disabled={reanalyzing}
+            aria-busy={reanalyzing}
+            style={{
+              padding: "5px 9px",
+              border: "1px solid var(--border)",
+              borderRadius: 6,
+              background: "var(--surface)",
+              color: "var(--fg-dim)",
+              cursor: reanalyzing ? "wait" : "pointer",
+              fontFamily: "'DM Sans', sans-serif",
+              fontSize: 11,
+              whiteSpace: "nowrap",
+            }}
+          >
+            {reanalyzing ? "Re-analyzing…" : "Re-analyze"}
+          </button>
+          <a
+            href={`https://github.com/${data.owner}/${data.repo_name}`}
+            target="_blank"
+            rel="noreferrer"
+            style={{
+              fontFamily: "'DM Sans', sans-serif",
+              fontSize: 12,
+              color: "var(--muted)",
+              textDecoration: "none",
+              display: "flex",
+              alignItems: "center",
+              gap: 4,
+            }}
+          >
+            GitHub ↗
+          </a>
+        </div>
+      </header>
+      {reanalysisError && (
+        <div
+          role="alert"
           style={{
+            padding: "8px 1.25rem",
+            borderBottom: "1px solid var(--border)",
+            background: "var(--danger-bg)",
+            color: "var(--status-error)",
             fontFamily: "'DM Sans', sans-serif",
             fontSize: 12,
-            color: "var(--muted)",
-            textDecoration: "none",
-            display: "flex",
-            alignItems: "center",
-            gap: 4,
           }}
         >
-          GitHub ↗
-        </a>
-      </header>
+          {reanalysisError}
+        </div>
+      )}
 
       {(data.discovered_files > data.total_files || data.truncated) && (
         <div
