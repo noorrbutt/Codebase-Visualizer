@@ -44,6 +44,9 @@ test("analyzes a repository and opens a selected node's details", async ({ page 
   await page.route(`**/repos/${repo.id}`, async (route) => {
     await route.fulfill({ json: repo });
   });
+  await page.route(`**/repos/by-name/${repo.owner}/${repo.repo_name}`, async (route) => {
+    await route.fulfill({ json: repo });
+  });
 
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "See how your code connects." })).toBeVisible();
@@ -55,6 +58,7 @@ test("analyzes a repository and opens a selected node's details", async ({ page 
     .toBeVisible();
   await expect(page.getByText("Fetching repository tree and source files")).toBeVisible();
   await expect(page.getByRole("tab", { name: "Overview" })).toBeVisible({ timeout: 10_000 });
+  await expect(page).toHaveTitle("example/demo, Codebase Visualizer");
   expect(analyzeRequests).toBe(1);
   expect(statusRequests).toBe(1);
 
@@ -62,6 +66,17 @@ test("analyzes a repository and opens a selected node's details", async ({ page 
   await page.getByRole("button", { name: "Select src/App.jsx" }).click();
   await expect(page.getByText("App.jsx", { exact: true }).last()).toBeVisible();
   await expect(page.getByRole("button", { name: "Close details for src/App.jsx" })).toBeVisible();
+  await expect.poll(() => new URL(page.url()).searchParams.get("tab")).toBe("files");
+  await expect.poll(() => new URL(page.url()).searchParams.get("file")).toBe("src/App.jsx");
+
+  await page.reload();
+  await expect(page.getByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("button", { name: "Close details for src/App.jsx" })).toBeVisible();
+
+  await page.goto("/r/example/demo?tab=files&file=missing.jsx");
+  await expect(page.getByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("button", { name: "Close details for src/App.jsx" })).not.toBeVisible();
+  await expect.poll(() => new URL(page.url()).searchParams.has("file")).toBe(false);
 });
 
 test("loads a cached analysis without polling repository status", async ({ page }) => {

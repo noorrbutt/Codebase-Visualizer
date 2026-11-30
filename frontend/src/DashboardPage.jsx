@@ -241,10 +241,17 @@ export default function DashboardPage({
   reanalyzing,
   reanalysisError,
 }) {
-  const [activeTab, setActiveTab]     = useState("overview");
-  const [selectedNode, setSelectedNode] = useState(null);
+  const [activeTab, setActiveTab] = useState(() => {
+    const requestedTab = new URLSearchParams(window.location.search).get("tab");
+    return TABS.some((tab) => tab.id === requestedTab) ? requestedTab : "overview";
+  });
+  const [selectedNode, setSelectedNode] = useState(() => {
+    const requestedFile = new URLSearchParams(window.location.search).get("file");
+    return data.nodes.find((node) => node.path === requestedFile) || null;
+  });
   const [highlightSet, setHighlightSet] = useState(null);
   const [analysisCache, setAnalysisCache] = useState({});
+  const [copyLinkMessage, setCopyLinkMessage] = useState("");
   const [exportToast, setExportToast] = useState("");
   const [exportToastError, setExportToastError] = useState(false);
   const exportToastTimeout = useRef(null);
@@ -260,6 +267,14 @@ export default function DashboardPage({
   }, [data.id]);
 
   useEffect(() => () => window.clearTimeout(exportToastTimeout.current), []);
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", activeTab);
+    if (selectedNode) url.searchParams.set("file", selectedNode.path);
+    else url.searchParams.delete("file");
+    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+  }, [activeTab, selectedNode]);
 
   const totalLines = data.nodes.reduce((s, n) => s + (n.line_count || 0), 0);
   const connectedCount = new Set(data.edges.flatMap((e) => [e.source, e.target])).size;
@@ -280,6 +295,18 @@ export default function DashboardPage({
   };
   const cacheAnalysis = (path, analysis) => {
     setAnalysisCache((cache) => ({ ...cache, [path]: analysis }));
+  };
+  const copyDeepLink = async () => {
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", activeTab);
+    if (selectedNode) url.searchParams.set("file", selectedNode.path);
+    else url.searchParams.delete("file");
+    try {
+      await navigator.clipboard.writeText(url.toString());
+      setCopyLinkMessage("Link copied.");
+    } catch {
+      setCopyLinkMessage("Could not copy link.");
+    }
   };
   const highlightPaths = (paths) => {
     setHighlightSet(new Set(paths));
@@ -435,6 +462,24 @@ export default function DashboardPage({
           >
             {reanalyzing ? "Re-analyzing…" : "Re-analyze"}
           </button>
+          <button
+            type="button"
+            onClick={copyDeepLink}
+            aria-label="Copy deep link"
+            style={{
+              padding: "5px 9px",
+              border: "1px solid var(--border)",
+              borderRadius: 6,
+              background: "var(--surface)",
+              color: "var(--fg-dim)",
+              cursor: "pointer",
+              fontFamily: "'DM Sans', sans-serif",
+              fontSize: 11,
+              whiteSpace: "nowrap",
+            }}
+          >
+            Copy link
+          </button>
           <a
             href={`https://github.com/${data.owner}/${data.repo_name}`}
             target="_blank"
@@ -453,6 +498,20 @@ export default function DashboardPage({
           </a>
         </div>
       </header>
+      {copyLinkMessage && (
+        <div
+          role={copyLinkMessage.startsWith("Could not") ? "alert" : "status"}
+          aria-live={copyLinkMessage.startsWith("Could not") ? "assertive" : "polite"}
+          style={{
+            padding: "6px 1.25rem",
+            color: copyLinkMessage.startsWith("Could not") ? "var(--status-error)" : "var(--success-fg)",
+            fontFamily: "'DM Sans', sans-serif",
+            fontSize: 11,
+          }}
+        >
+          {copyLinkMessage}
+        </div>
+      )}
       {reanalysisError && (
         <div
           role="alert"

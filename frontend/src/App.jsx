@@ -249,6 +249,12 @@ export default function App() {
   const routeActionsRef = useRef(null);
 
   useEffect(() => {
+    document.title = view === "dashboard" && data
+      ? `${data.owner}/${data.repo_name}, Codebase Visualizer`
+      : "Codebase Visualizer";
+  }, [data, view]);
+
+  useEffect(() => {
     let active = true;
     apiFetch("/health")
       .then(async (response) => {
