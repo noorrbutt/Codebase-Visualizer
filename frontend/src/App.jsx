@@ -415,7 +415,13 @@ export default function App() {
     pollRef.current = null;
     const generation = ++reanalysisGenerationRef.current;
     const isCurrent = () => reanalysisGenerationRef.current === generation;
-    const githubUrl = `https://github.com/${encodeURIComponent(data.owner)}/${encodeURIComponent(data.repo_name)}`;
+    const repositoryUrl = `https://github.com/${encodeURIComponent(data.owner)}/${encodeURIComponent(data.repo_name)}`;
+    const scopedPath = data.path
+      ? `/${data.path.split("/").map(encodeURIComponent).join("/")}`
+      : "";
+    const githubUrl = data.ref
+      ? `${repositoryUrl}/tree/${encodeURIComponent(data.ref)}${scopedPath}`
+      : repositoryUrl;
 
     setReanalysisError("");
     setReanalyzing(true);

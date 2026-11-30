@@ -217,11 +217,17 @@ class GithubService:
         response.raise_for_status()
         return response.json()["sha"]
 
-    def get_file_tree(self, owner: str, repo: str, ref: str) -> FileTreeResult:
+    def get_file_tree(
+        self, owner: str, repo: str, ref: str, path_prefix: str | None = None
+    ) -> FileTreeResult:
         self.dropped_file_extension_counts = {}
         self._validate_branch(ref)
+        if path_prefix is not None:
+            self._validate_file_path(path_prefix)
+            path_prefix = path_prefix.rstrip("/")
 
-        url = f"https://api.github.com/repos/{owner}/{repo}/git/trees/{ref}?recursive=1"
+        encoded_ref = urllib.parse.quote(ref, safe="")
+        url = f"https://api.github.com/repos/{owner}/{repo}/git/trees/{encoded_ref}?recursive=1"
         logger.info("Fetching GitHub tree: {}", url)
         response = self._request_with_retry(url)
 
@@ -259,6 +265,8 @@ class GithubService:
 
             path = item.get("path", "")
             if not path:
+                continue
+            if path_prefix and path != path_prefix and not path.startswith(f"{path_prefix}/"):
                 continue
 
             basename = path.rsplit("/", 1)[-1]
@@ -440,7 +448,9 @@ class GithubService:
         )
         return contents, sorted(failed_paths)
 
-    def parse_repo_url(self, url: str) -> tuple[str, str]:
+    def parse_repo_url(
+        self, url: str
+    ) -> tuple[str, str, str | None, str | None]:
         logger.info("Parsing GitHub URL: {}", url)
         parsed = urlparse(url)
         if parsed.scheme not in {"https", "http"}:
@@ -470,4 +480,15 @@ class GithubService:
         ):
             raise RepoParseError("invalid GitHub owner or repository name")
 
-        return owner, repo
+        ref = None
+        path = None
+        if len(parts) > 2 and parts[2] == "tree":
+            if len(parts) < 4:
+                raise RepoParseError("tree URL must include a ref")
+            ref = urllib.parse.unquote(parts[3])
+            self._validate_branch(ref)
+            if len(parts) > 4:
+                path = "/".join(urllib.parse.unquote(part) for part in parts[4:])
+                self._validate_file_path(path)
+
+        return owner, repo, ref, path

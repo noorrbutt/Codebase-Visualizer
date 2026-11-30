@@ -135,6 +135,31 @@ def test_get_file_tree_excludes_top_level_directories_and_ranks_before_cap(monke
     assert paths[250].startswith("tests/")
 
 
+def test_get_file_tree_filters_path_prefix_before_applying_cap(monkeypatch):
+    service = GithubService()
+    payload = {
+        "tree": [
+            {"type": "blob", "path": "app.py", "size": 10},
+            {"type": "blob", "path": "src/z.py", "size": 10},
+            {"type": "blob", "path": "src/a.py", "size": 10},
+            {"type": "blob", "path": "src/nested/file.ts", "size": 10},
+            {"type": "blob", "path": "src-old/other.py", "size": 10},
+        ]
+    }
+    monkeypatch.setattr(
+        "app.services.github.requests.get",
+        lambda *args, **kwargs: DummyResponse(200, payload),
+    )
+    monkeypatch.setattr("app.services.github.settings.MAX_REPO_FILES", 2)
+
+    files = service.get_file_tree(
+        "octocat", "hello-world", "main", path_prefix="src"
+    )
+
+    assert [item["path"] for item in files] == ["src/a.py", "src/z.py"]
+    assert files.discovered_files == 3
+
+
 def test_get_file_content_returns_raw_text(monkeypatch):
     service = GithubService()
 

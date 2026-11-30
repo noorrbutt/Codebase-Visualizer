@@ -385,6 +385,12 @@ export default function DashboardPage({
           <span style={{ fontFamily: "'DM Mono', monospace", fontSize: 12, color: "var(--muted)" }}>
             {data.owner}/{data.repo_name}
           </span>
+          <span
+            aria-label={`Ref ${data.ref || data.default_branch}${data.path ? `, path ${data.path}` : ""}`}
+            style={{ fontFamily: "'DM Mono', monospace", fontSize: 10, color: "var(--muted)" }}
+          >
+            {data.ref || data.default_branch}{data.path ? ` / ${data.path}` : ""}
+          </span>
           {data.commit_sha && (
             <span
               title={`Commit ${data.commit_sha}`}

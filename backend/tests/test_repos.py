@@ -192,7 +192,7 @@ def test_slow_github_metadata_does_not_block_health(client, monkeypatch):
     monkeypatch.setattr(
         repos_module.github_service,
         "parse_repo_url",
-        lambda url: ("octocat", "hello-world"),
+        lambda url: ("octocat", "hello-world", None, None),
     )
     monkeypatch.setattr(
         repos_module.github_service, "get_repo_metadata", slow_get_repo_metadata
@@ -230,7 +230,7 @@ def test_slow_github_metadata_does_not_block_health(client, monkeypatch):
 
 def test_cors_allows_x_api_key_header_for_analyze(client, monkeypatch):
     monkeypatch.setattr(
-        repos_module.github_service, "parse_repo_url", lambda url: ("octocat", "hello-world")
+        repos_module.github_service, "parse_repo_url", lambda url: ("octocat", "hello-world", None, None)
     )
     monkeypatch.setattr(
         repos_module.github_service,
@@ -254,7 +254,7 @@ def test_cors_allows_x_api_key_header_for_analyze(client, monkeypatch):
 
 def test_analyze_status_and_detail_flow(client, monkeypatch):
     monkeypatch.setattr(
-        repos_module.github_service, "parse_repo_url", lambda url: ("octocat", "hello-world")
+        repos_module.github_service, "parse_repo_url", lambda url: ("octocat", "hello-world", None, None)
     )
     monkeypatch.setattr(
         repos_module.github_service,
@@ -456,7 +456,7 @@ def test_force_analyze_reuses_repository_row_and_schedules_rebuild(client, monke
     monkeypatch.setattr(
         repos_module.github_service,
         "parse_repo_url",
-        lambda url: ("octocat", "hello-world"),
+        lambda url: ("octocat", "hello-world", None, None),
     )
     monkeypatch.setattr(
         repos_module.github_service,
@@ -769,7 +769,7 @@ def test_list_repos_paginates_filters_and_preserves_created_order(client):
 
 def test_analyze_rejects_missing_api_key(client, monkeypatch):
     monkeypatch.setattr(
-        repos_module.github_service, "parse_repo_url", lambda url: ("octocat", "hello-world")
+        repos_module.github_service, "parse_repo_url", lambda url: ("octocat", "hello-world", None, None)
     )
     monkeypatch.setattr(
         repos_module.github_service,
@@ -791,7 +791,7 @@ def test_analyze_rejects_missing_api_key(client, monkeypatch):
 
 def test_analyze_rejects_invalid_api_key(client, monkeypatch):
     monkeypatch.setattr(
-        repos_module.github_service, "parse_repo_url", lambda url: ("octocat", "hello-world")
+        repos_module.github_service, "parse_repo_url", lambda url: ("octocat", "hello-world", None, None)
     )
     monkeypatch.setattr(
         repos_module.github_service,
@@ -815,7 +815,7 @@ def test_analyze_rejects_invalid_api_key(client, monkeypatch):
 
 def test_analyze_accepts_valid_api_key(client, monkeypatch):
     monkeypatch.setattr(
-        repos_module.github_service, "parse_repo_url", lambda url: ("octocat", "hello-world")
+        repos_module.github_service, "parse_repo_url", lambda url: ("octocat", "hello-world", None, None)
     )
     monkeypatch.setattr(
         repos_module.github_service,
@@ -838,7 +838,7 @@ def test_analyze_accepts_valid_api_key(client, monkeypatch):
 
 def test_analyze_claims_repo_lock_before_background_work(client, monkeypatch):
     monkeypatch.setattr(
-        repos_module.github_service, "parse_repo_url", lambda url: ("octocat", "hello-world")
+        repos_module.github_service, "parse_repo_url", lambda url: ("octocat", "hello-world", None, None)
     )
     monkeypatch.setattr(
         repos_module.github_service,
@@ -868,7 +868,7 @@ def test_analyze_claims_repo_lock_before_background_work(client, monkeypatch):
 
 def test_analyze_rejects_duplicate_in_progress_request_for_same_repo(client, monkeypatch):
     monkeypatch.setattr(
-        repos_module.github_service, "parse_repo_url", lambda url: ("octocat", "hello-world")
+        repos_module.github_service, "parse_repo_url", lambda url: ("octocat", "hello-world", None, None)
     )
     monkeypatch.setattr(
         repos_module.github_service,
@@ -918,7 +918,7 @@ def test_analyze_reclaims_stale_parsing_repo(client, monkeypatch):
         db.commit()
 
     monkeypatch.setattr(
-        repos_module.github_service, "parse_repo_url", lambda url: ("octocat", "hello-world")
+        repos_module.github_service, "parse_repo_url", lambda url: ("octocat", "hello-world", None, None)
     )
     monkeypatch.setattr(
         repos_module.github_service,
@@ -949,7 +949,7 @@ def test_analyze_reclaims_stale_parsing_repo(client, monkeypatch):
 
 def test_concurrent_analyze_requests_one_succeeds(client, monkeypatch):
     monkeypatch.setattr(
-        repos_module.github_service, "parse_repo_url", lambda url: ("octocat", "hello-world")
+        repos_module.github_service, "parse_repo_url", lambda url: ("octocat", "hello-world", None, None)
     )
     monkeypatch.setattr(
         repos_module.github_service,
@@ -997,6 +997,7 @@ def test_analyze_canonicalizes_repository_url_variants(client, monkeypatch):
         "https://github.com/Owner/Repo",
         "https://github.com/Owner/Repo.git",
         "https://github.com/Owner/Repo/tree/main",
+        "https://github.com/Owner/Repo/tree/main/src",
         "https://www.github.com/Owner/Repo",
         "https://github.com/Owner/Repo/",
         "https://github.com/Owner/Repo?tab=readme",
@@ -1010,13 +1011,27 @@ def test_analyze_canonicalizes_repository_url_variants(client, monkeypatch):
         for url in urls
     ]
 
-    assert [response.status_code for response in responses] == [200, 409, 409, 409, 409, 409]
+    assert [response.status_code for response in responses] == [
+        200,
+        409,
+        200,
+        200,
+        409,
+        409,
+        409,
+    ]
+    assert responses[0].json()["ref"] is None
+    assert responses[2].json()["ref"] == "main"
+    assert responses[3].json()["path"] == "src"
     with database_module.SessionLocal() as db:
         repos = db.query(Repository).all()
-        assert len(repos) == 1
-        assert repos[0].github_url == "https://github.com/owner/repo"
-        assert repos[0].owner == "Owner"
-        assert repos[0].repo_name == "Repo"
+        assert {repo.github_url for repo in repos} == {
+            "https://github.com/owner/repo",
+            "https://github.com/owner/repo/tree/main",
+            "https://github.com/owner/repo/tree/main/src",
+        }
+        assert all(repo.owner == "Owner" for repo in repos)
+        assert all(repo.repo_name == "Repo" for repo in repos)
 
 
 def test_analyze_rejects_when_rate_limited(client, monkeypatch):
@@ -1036,7 +1051,7 @@ def test_analyze_rejects_when_concurrency_cap_is_exhausted(client, monkeypatch):
         return None
 
     monkeypatch.setattr(
-        repos_module.github_service, "parse_repo_url", lambda url: ("octocat", "hello-world")
+        repos_module.github_service, "parse_repo_url", lambda url: ("octocat", "hello-world", None, None)
     )
     monkeypatch.setattr(
         repos_module.github_service,
@@ -1378,8 +1393,9 @@ def test_build_repo_analysis_marks_ready_when_ai_summary_fails(client, monkeypat
             assert repo is not None
             return repo.stage
 
-    def get_file_tree(owner, repo_name, branch):
+    def get_file_tree(owner, repo_name, branch, path_prefix=None):
         assert branch == commit_sha
+        assert path_prefix == "src"
         observed_stages.append(get_stage())
         return [{"path": "src/app.py"}]
 
@@ -1422,7 +1438,7 @@ def test_build_repo_analysis_marks_ready_when_ai_summary_fails(client, monkeypat
             repo_id,
             "octocat",
             "hello-world",
-            "https://github.com/octocat/hello-world",
+            "https://github.com/octocat/hello-world/tree/main/src",
             "main",
             client_ip="127.0.0.1",
         )

@@ -107,19 +107,30 @@ def test_commit_sha_is_accepted_for_tree_and_raw_file_urls():
 
 
 @pytest.mark.parametrize(
-    "url",
+    ("url", "expected"),
     [
-        "https://github.com/Owner/Repo",
-        "https://github.com/Owner/Repo.git",
-        "https://github.com/Owner/Repo/tree/main",
-        "https://www.github.com/Owner/Repo",
-        "https://github.com/Owner/Repo/?tab=readme",
+        ("https://github.com/Owner/Repo", ("Owner", "Repo", None, None)),
+        ("https://github.com/Owner/Repo.git", ("Owner", "Repo", None, None)),
+        ("https://github.com/Owner/Repo/tree/main", ("Owner", "Repo", "main", None)),
+        (
+            "https://github.com/Owner/Repo/tree/main/src/components",
+            ("Owner", "Repo", "main", "src/components"),
+        ),
+        (
+            "https://github.com/Owner/Repo/tree/release%2F1.0/src%20files",
+            ("Owner", "Repo", "release/1.0", "src files"),
+        ),
+        ("https://www.github.com/Owner/Repo", ("Owner", "Repo", None, None)),
+        (
+            "https://github.com/Owner/Repo/?tab=readme",
+            ("Owner", "Repo", None, None),
+        ),
     ],
 )
-def test_parse_repo_url_accepts_repository_url_variants(url):
+def test_parse_repo_url_accepts_repository_url_variants(url, expected):
     svc = GithubService()
 
-    assert svc.parse_repo_url(url) == ("Owner", "Repo")
+    assert svc.parse_repo_url(url) == expected
 
 
 @pytest.mark.parametrize(
@@ -130,6 +141,7 @@ def test_parse_repo_url_accepts_repository_url_variants(url):
         "https://github.com/%2e%2e/user",
         "https://github.com/.hidden/repo",
         "https://github.com/a/..",
+        "https://github.com/owner/repo/tree",
         "",
     ],
 )
@@ -141,8 +153,11 @@ def test_parse_repo_url_rejects_dot_segments_and_empty_url(url):
 @pytest.mark.parametrize(
     ("url", "expected"),
     [
-        ("https://github.com/pallets/flask", ("pallets", "flask")),
-        ("https://github.com/octocat/Hello-World.git", ("octocat", "Hello-World")),
+        ("https://github.com/pallets/flask", ("pallets", "flask", None, None)),
+        (
+            "https://github.com/octocat/Hello-World.git",
+            ("octocat", "Hello-World", None, None),
+        ),
     ],
 )
 def test_parse_repo_url_accepts_valid_github_names(url, expected):

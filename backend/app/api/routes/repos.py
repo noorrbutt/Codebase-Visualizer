@@ -7,6 +7,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
+from urllib.parse import quote
 
 import requests
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
@@ -76,6 +77,24 @@ async def _enforce_repo_read_limit(request: Request) -> None:
 repo_analysis_concurrency_gate: RedisConcurrencyGate | None = None
 repo_lock_manager = RedisMutex(key_prefix="repo_lock", ttl_seconds=settings.RECLAIM_LOCK_AFTER_SECONDS)
 _bg_tasks: set[asyncio.Task[None]] = set()
+
+
+def _build_repo_key(
+    owner: str, repo_name: str, ref: str | None, path: str | None
+) -> str:
+    key = f"https://github.com/{owner.lower()}/{repo_name.lower()}"
+    if ref is None:
+        return key
+
+    key += f"/tree/{quote(ref, safe='')}"
+    if path is not None:
+        key += f"/{quote(path, safe='/')}"
+    return key
+
+
+def _repo_scope(repo: Repository) -> tuple[str, str | None]:
+    _, _, ref, path = github_service.parse_repo_url(repo.github_url)
+    return ref, path
 
 
 @dataclass
@@ -918,12 +937,15 @@ def _get_fresh_repo_analysis(repo_key: str, force: bool) -> dict | None:
             return None
         if age_seconds >= settings.REPO_CACHE_TTL_SECONDS:
             return None
+        ref, path = _repo_scope(repo)
 
         return {
             "id": repo.id,
             "repo_name": repo.repo_name,
             "owner": repo.owner,
             "default_branch": repo.default_branch,
+            "ref": ref,
+            "path": path,
             "commit_sha": repo.commit_sha,
             "updated_at": repo.updated_at or repo.created_at,
             "summary": repo.summary,
@@ -952,9 +974,19 @@ async def _build_repo_analysis(
         commit_sha = await asyncio.to_thread(
             _get_or_store_repo_commit_sha, repo_id, owner, repo_name, branch
         )
-        tree_items = await asyncio.to_thread(
-            github_service.get_file_tree, owner, repo_name, commit_sha
-        )
+        _, _, _, path_prefix = github_service.parse_repo_url(github_url)
+        if path_prefix is None:
+            tree_items = await asyncio.to_thread(
+                github_service.get_file_tree, owner, repo_name, commit_sha
+            )
+        else:
+            tree_items = await asyncio.to_thread(
+                github_service.get_file_tree,
+                owner,
+                repo_name,
+                commit_sha,
+                path_prefix=path_prefix,
+            )
         file_paths = [item["path"] for item in tree_items]
         discovered_files = getattr(tree_items, "discovered_files", len(tree_items))
         tree_truncated = getattr(tree_items, "truncated", False)
@@ -1247,8 +1279,10 @@ async def analyze_repo(
     if not await asyncio.to_thread(repo_rate_limiter.allow, client_ip):
         raise HTTPException(status_code=429, detail="Rate limit exceeded for repository analysis")
 
-    owner, repo_name = github_service.parse_repo_url(str(payload.github_url))
-    repo_key = f"https://github.com/{owner}/{repo_name}".lower()
+    owner, repo_name, ref, path = github_service.parse_repo_url(
+        str(payload.github_url)
+    )
+    repo_key = _build_repo_key(owner, repo_name, ref, path)
     lock_token = await repo_lock_manager.acquire(repo_key)
     if lock_token is None:
         raise HTTPException(
@@ -1280,7 +1314,7 @@ async def analyze_repo(
         full_name = metadata.get("full_name")
         if isinstance(full_name, str) and "/" in full_name:
             owner, repo_name = full_name.split("/", 1)
-        branch = metadata.get("default_branch", "main")
+        branch = ref or metadata.get("default_branch", "main")
 
         slot_token = await acquire_repo_analysis_slot()
         if slot_token is None:
@@ -1323,6 +1357,8 @@ async def analyze_repo(
             repo_name=repo_name,
             owner=owner,
             default_branch=branch,
+            ref=ref,
+            path=path,
             status="parsing",
             summary=None,
             total_files=0,
@@ -1414,11 +1450,14 @@ def get_repo_by_name(owner: str, repo: str, db: Session = Depends(get_db)) -> An
     nodes = db.query(FileNode).filter(FileNode.repo_id == record.id).all()
     edges = db.query(FileEdgeModel).filter(FileEdgeModel.repo_id == record.id).all()
     node_records = _normalize_file_records(nodes, edges)
+    ref, path = _repo_scope(record)
     return AnalyzeResponse(
         id=record.id,
         repo_name=record.repo_name,
         owner=record.owner,
         default_branch=record.default_branch,
+        ref=ref,
+        path=path,
         commit_sha=record.commit_sha,
         updated_at=record.updated_at,
         status=record.status,
@@ -1449,12 +1488,15 @@ def get_repo(repo_id: int, db: Session = Depends(get_db)) -> AnalyzeResponse:
     nodes = db.query(FileNode).filter(FileNode.repo_id == repo_id).all()
     edges = db.query(FileEdgeModel).filter(FileEdgeModel.repo_id == repo_id).all()
     node_records = _normalize_file_records(nodes, edges)
+    ref, path = _repo_scope(repo)
 
     return AnalyzeResponse(
         id=repo.id,
         repo_name=repo.repo_name,
         owner=repo.owner,
         default_branch=repo.default_branch,
+        ref=ref,
+        path=path,
         commit_sha=repo.commit_sha,
         updated_at=repo.updated_at,
         status=repo.status,

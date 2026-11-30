@@ -9,10 +9,14 @@ describe("normalizeRepoInput", () => {
     ["www.github.com/owner/repo", "https://github.com/owner/repo"],
     ["https://www.github.com/owner/repo", "https://github.com/owner/repo"],
     ["github.com/owner/repo", "https://github.com/owner/repo"],
-    ["https://github.com/owner/repo/tree/main", "https://github.com/owner/repo"],
-    ["owner/repo/tree/main/src", "https://github.com/owner/repo"],
+    ["https://github.com/owner/repo/tree/main", "https://github.com/owner/repo/tree/main"],
+    ["owner/repo/tree/main/src", "https://github.com/owner/repo/tree/main/src"],
     ["owner/repo.git", "https://github.com/owner/repo"],
-    ["https://github.com/owner/repo.git/tree/main", "https://github.com/owner/repo"],
+    ["https://github.com/owner/repo.git/tree/main", "https://github.com/owner/repo/tree/main"],
+    [
+      "https://github.com/owner/repo/tree/release%2F1.0/src%20files",
+      "https://github.com/owner/repo/tree/release%2F1.0/src%20files",
+    ],
   ])("normalizes %s", (input, url) => {
     expect(normalizeRepoInput(input)).toEqual({ url });
   });
@@ -21,6 +25,7 @@ describe("normalizeRepoInput", () => {
     ["", "Paste a GitHub repository URL or owner/repo to get started."],
     ["https://example.com/owner/repo", "Repository must be hosted on github.com."],
     ["https://github.com/owner", "Enter a GitHub repository as owner/repo."],
+    ["https://github.com/owner/repo/tree", "Tree URL must include a ref."],
     ["owner/.repo", "Enter a valid GitHub repository as owner/repo."],
   ])("rejects %s", (input, error) => {
     expect(normalizeRepoInput(input)).toEqual({ error });

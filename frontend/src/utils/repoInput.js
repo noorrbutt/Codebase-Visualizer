@@ -29,9 +29,14 @@ export function normalizeRepoInput(input) {
     return { error: "Repository must be hosted on github.com." };
   }
 
+  const rawSegments = parsed.pathname.split("/").filter(Boolean);
   let segments;
   try {
-    segments = parsed.pathname.split("/").filter(Boolean).slice(0, 2).map(decodeURIComponent);
+    const repositorySegments = rawSegments.slice(0, 2).map(decodeURIComponent);
+    const treeSegments = rawSegments[2] === "tree"
+      ? rawSegments.slice(2).map(decodeURIComponent)
+      : [];
+    segments = [...repositorySegments, ...treeSegments];
   } catch {
     return { error: "Enter a valid GitHub repository URL or owner/repo." };
   }
@@ -40,7 +45,7 @@ export function normalizeRepoInput(input) {
     return { error: "Enter a GitHub repository as owner/repo." };
   }
 
-  const [owner, rawRepo] = segments;
+  const [owner, rawRepo, ...tail] = segments;
   const repo = rawRepo.replace(/\.git$/i, "");
   if (
     !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(owner)
@@ -49,7 +54,15 @@ export function normalizeRepoInput(input) {
     return { error: "Enter a valid GitHub repository as owner/repo." };
   }
 
-  return { url: `https://github.com/${owner}/${repo}` };
+  let scope = "";
+  if (tail[0] === "tree") {
+    if (!tail[1]) {
+      return { error: "Tree URL must include a ref." };
+    }
+    scope = `/tree/${[tail[1], ...tail.slice(2)].map(encodeURIComponent).join("/")}`;
+  }
+
+  return { url: `https://github.com/${owner}/${repo}${scope}` };
 }
 
 export function errorMessage(body) {

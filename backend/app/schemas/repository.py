@@ -52,6 +52,8 @@ class AnalyzeResponse(BaseModel):
     repo_name: str
     owner: str
     default_branch: str
+    ref: str | None = None
+    path: str | None = None
     commit_sha: str | None = None
     updated_at: datetime | None = None
     status: str
