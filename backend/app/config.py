@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     CORS_ORIGINS: Annotated[list[str], NoDecode] = ["http://localhost:5173", "http://localhost:3000"]
     RATE_LIMIT_REQUESTS_PER_MINUTE: int = 20
     ANALYZE_MAX_PER_HOUR: int = 120
+    ANALYZE_MAX_PER_IP_PER_HOUR: int = 8
+    ANALYZE_FORCE_MAX_PER_IP_PER_HOUR: int = 3
     MAX_REPO_FILES: int = 300
     MAX_CONCURRENT_REPO_ANALYSES: int = 5
     AUTO_ANALYZE_TOP_FILES: int = 5

@@ -663,10 +663,12 @@ def _analysis_request(client_host):
     )
 
 
-def _analyze_request(client_host):
+def _analyze_request(client_host, force=False):
     return asyncio.run(
         repos_module.analyze_repo(
-            AnalyzeRequest(github_url="https://github.com/octocat/hourly-limit"),
+            AnalyzeRequest(
+                github_url="https://github.com/octocat/hourly-limit", force=force
+            ),
             BackgroundTasks(),
             _analysis_request(client_host),
         )
@@ -684,6 +686,74 @@ def test_global_analysis_hourly_limit_caps_new_analyses(monkeypatch, fake_redis)
 
     assert exc_info.value.status_code == 429
     assert exc_info.value.detail == "Service is busy, try again later"
+
+
+def test_per_ip_hourly_analysis_limit_does_not_consume_global_quota(
+    monkeypatch, fake_redis
+):
+    _prepare_global_analysis_limit(monkeypatch, fake_redis)
+    monkeypatch.setattr(
+        repos_module,
+        "repo_global_analysis_rate_limiter",
+        IPRateLimiter(
+            max_requests=2,
+            window_seconds=3600,
+            redis_client=fake_redis,
+            key_prefix="repo_analysis_global_test",
+        ),
+    )
+    monkeypatch.setattr(
+        repos_module,
+        "repo_analysis_ip_hour_limiter",
+        IPRateLimiter(
+            max_requests=1,
+            window_seconds=3600,
+            redis_client=fake_redis,
+            key_prefix="repo_analysis_ip_hour_test",
+        ),
+    )
+
+    assert _analyze_request("192.0.2.1").status == "parsing"
+
+    with pytest.raises(HTTPException) as exc_info:
+        _analyze_request("192.0.2.1")
+
+    assert exc_info.value.status_code == 429
+    assert exc_info.value.headers["Retry-After"] == "3600"
+    assert _analyze_request("192.0.2.2").status == "parsing"
+
+
+def test_force_analysis_hourly_limit_is_per_ip(monkeypatch, fake_redis):
+    _prepare_global_analysis_limit(monkeypatch, fake_redis)
+    monkeypatch.setattr(
+        repos_module,
+        "repo_global_analysis_rate_limiter",
+        IPRateLimiter(
+            max_requests=2,
+            window_seconds=3600,
+            redis_client=fake_redis,
+            key_prefix="repo_analysis_global_test",
+        ),
+    )
+    monkeypatch.setattr(
+        repos_module,
+        "repo_analysis_force_ip_hour_limiter",
+        IPRateLimiter(
+            max_requests=1,
+            window_seconds=3600,
+            redis_client=fake_redis,
+            key_prefix="repo_analysis_force_ip_hour_test",
+        ),
+    )
+
+    assert _analyze_request("192.0.2.1", force=True).status == "parsing"
+
+    with pytest.raises(HTTPException) as exc_info:
+        _analyze_request("192.0.2.1", force=True)
+
+    assert exc_info.value.status_code == 429
+    assert exc_info.value.headers["Retry-After"] == "3600"
+    assert _analyze_request("192.0.2.2").status == "parsing"
 
 
 def test_cached_analysis_does_not_consume_global_hourly_budget(

@@ -60,6 +60,16 @@ repo_global_analysis_rate_limiter = IPRateLimiter(
     window_seconds=3600,
     key_prefix="repo_analysis_global",
 )
+repo_analysis_ip_hour_limiter = IPRateLimiter(
+    max_requests=settings.ANALYZE_MAX_PER_IP_PER_HOUR,
+    window_seconds=3600,
+    key_prefix="repo_analysis_ip_hour",
+)
+repo_analysis_force_ip_hour_limiter = IPRateLimiter(
+    max_requests=settings.ANALYZE_FORCE_MAX_PER_IP_PER_HOUR,
+    window_seconds=3600,
+    key_prefix="repo_analysis_force_ip_hour",
+)
 repo_read_rate_limiter = IPRateLimiter(
     max_requests=60,
     window_seconds=60,
@@ -71,6 +81,16 @@ async def _enforce_repo_read_limit(request: Request) -> None:
     client_ip = IPRateLimiter.resolve_client_ip(request)
     if not await asyncio.to_thread(repo_read_rate_limiter.allow, client_ip):
         raise HTTPException(status_code=429, detail="Rate limit exceeded for repository reads")
+
+
+def _allow_repo_analysis_ip(limiter: IPRateLimiter, client_ip: str) -> bool:
+    # Keep explicitly injected Redis clients shared across the analysis quotas.
+    redis_client = repo_global_analysis_rate_limiter._redis_client
+    if redis_client is not None:
+        limiter._redis_client = redis_client
+    return limiter.allow(client_ip)
+
+
 # Both structures below are Redis-backed (see app/services/coordination.py) so
 # the concurrency cap and per-repo locking hold across process restarts and
 # multiple instances, not just within one running process.
@@ -1315,6 +1335,23 @@ async def analyze_repo(
                 status="ready",
                 nodes=[],
                 edges=[],
+            )
+
+        if payload.force and not await asyncio.to_thread(
+            _allow_repo_analysis_ip, repo_analysis_force_ip_hour_limiter, client_ip
+        ):
+            raise HTTPException(
+                status_code=429,
+                detail="Rate limit exceeded for force repository analysis",
+                headers={"Retry-After": "3600"},
+            )
+        if not await asyncio.to_thread(
+            _allow_repo_analysis_ip, repo_analysis_ip_hour_limiter, client_ip
+        ):
+            raise HTTPException(
+                status_code=429,
+                detail="Rate limit exceeded for repository analysis from this IP",
+                headers={"Retry-After": "3600"},
             )
 
         if not await asyncio.to_thread(repo_global_analysis_rate_limiter.allow, "all"):
