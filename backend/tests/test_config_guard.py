@@ -8,19 +8,21 @@ from fastapi import FastAPI
 import app.main as main_module
 
 
-def test_raises_in_production_when_api_key_missing(monkeypatch):
+def test_no_raise_in_production_when_api_key_missing(monkeypatch):
     async def _nop():
         return None
+
     monkeypatch.setattr(main_module, "resume_pending_repo_analyses", _nop)
     monkeypatch.setattr(main_module.settings, "APP_ENV", "production")
     monkeypatch.setattr(main_module.settings, "API_KEY", None)
+    monkeypatch.setattr(main_module.settings, "GITHUB_TOKEN", "present")
+    monkeypatch.setattr(main_module.settings, "DATABASE_URL", "postgresql://user@localhost/db")
 
     async def runner():
         async with main_module.lifespan(FastAPI()):
             pass
 
-    with pytest.raises(RuntimeError, match="API_KEY must be set when APP_ENV=production"):
-        asyncio.run(runner())
+    asyncio.run(runner())
 
 
 def test_no_raise_in_development_when_api_key_missing(monkeypatch):

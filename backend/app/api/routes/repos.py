@@ -1432,7 +1432,7 @@ async def analyze_repo(
 
 @router.get(
     "/{repo_id}/status",
-    dependencies=[Depends(_require_api_key), Depends(_enforce_repo_read_limit)],
+    dependencies=[Depends(_enforce_repo_read_limit)],
 )
 def get_repo_status(
     repo_id: int, db: Session = Depends(get_db)
@@ -1452,7 +1452,7 @@ def get_repo_status(
 @router.get(
     "/",
     response_model=list[RepoListItem],
-    dependencies=[Depends(_require_api_key), Depends(_enforce_repo_read_limit)],
+    dependencies=[Depends(_enforce_repo_read_limit)],
 )
 def list_repos(
     limit: int = Query(default=50, ge=1, le=200),
@@ -1486,7 +1486,7 @@ def list_repos(
 @router.get(
     "/by-name/{owner}/{repo}",
     response_model=AnalyzeResponse,
-    dependencies=[Depends(_require_api_key), Depends(_enforce_repo_read_limit)],
+    dependencies=[Depends(_enforce_repo_read_limit)],
 )
 def get_repo_by_name(owner: str, repo: str, db: Session = Depends(get_db)) -> AnalyzeResponse:
     record = (
@@ -1531,7 +1531,7 @@ def get_repo_by_name(owner: str, repo: str, db: Session = Depends(get_db)) -> An
 @router.get(
     "/{repo_id}",
     response_model=AnalyzeResponse,
-    dependencies=[Depends(_require_api_key), Depends(_enforce_repo_read_limit)],
+    dependencies=[Depends(_enforce_repo_read_limit)],
 )
 def get_repo(repo_id: int, db: Session = Depends(get_db)) -> AnalyzeResponse:
     repo = db.query(Repository).filter(Repository.id == repo_id).first()

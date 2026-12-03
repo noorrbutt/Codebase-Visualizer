@@ -26,12 +26,11 @@ logger = get_logger(__name__)
 
 
 def _validate_production_settings(settings) -> None:
-    # Validate API_KEY presence
     if settings.API_KEY is None:
-        if settings.APP_ENV == "production":
-            raise RuntimeError("API_KEY must be set when APP_ENV=production")
-        else:
-            logger.warning("auth disabled - dev mode only")
+        logger.warning(
+            "API_KEY is not set; POST analysis endpoint key checks are disabled. "
+            "The key is only a casual deterrent; IP rate limits are the real protection."
+        )
 
     # Validate GITHUB_TOKEN presence
     if not settings.GITHUB_TOKEN:
@@ -94,7 +93,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
     allow_methods=["GET", "POST"],
-    # Keep the allowed request headers explicit and aligned with the current auth-less flow.
+    # X-API-Key is an optional casual deterrent for POST analysis endpoints.
     allow_headers=["Content-Type", "X-API-Key"],
 )
 

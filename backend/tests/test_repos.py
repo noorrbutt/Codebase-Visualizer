@@ -700,7 +700,7 @@ def test_persist_repo_files_reuses_ai_fields_only_for_unchanged_blob_or_line_cou
         assert node.blob_sha == new_sha
 
 
-def test_get_repo_requires_api_key_when_configured(client):
+def test_get_repo_is_public_when_api_key_configured(client):
     with database_module.SessionLocal() as db:
         repo = Repository(
             owner="octocat",
@@ -715,15 +715,13 @@ def test_get_repo_requires_api_key_when_configured(client):
 
     response = client.get(f"/repos/{repo_id}")
 
-    assert response.status_code == 401
-    assert response.json()["detail"] == "Invalid API key"
+    assert response.status_code == 200
 
 
-def test_list_repos_requires_api_key_when_configured(client):
+def test_list_repos_is_public_when_api_key_configured(client):
     response = client.get("/repos/")
 
-    assert response.status_code == 401
-    assert response.json()["detail"] == "Invalid API key"
+    assert response.status_code == 200
 
 
 def test_list_repos_paginates_filters_and_preserves_created_order(client):

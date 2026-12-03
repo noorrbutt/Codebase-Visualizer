@@ -24,7 +24,7 @@ secret. Use **Variables** for the rest.
 | --- | --- | --- |
 | `DATABASE_URL` | Secret | Neon connection string (see b1) |
 | `REDIS_URL` | Secret | Upstash `rediss://` URL (see b2) |
-| `API_KEY` | Secret | Generated key (see b4). Must equal `VITE_API_KEY` on Vercel |
+| `API_KEY` | Secret (optional) | Casual deterrent for POST analysis routes (see b4); if set, match `VITE_API_KEY` on Vercel |
 | `GITHUB_TOKEN` | Secret | Fine-grained read-only token (see b3). Required in production |
 | `GROQ_API_KEY` | Secret | Optional. Only needed for AI summaries |
 | `APP_ENV` | Variable | `production` |
@@ -36,8 +36,8 @@ secret. Use **Variables** for the rest.
 | `MAX_REPO_FILES` | Variable | Optional. Default `300` |
 | `MAX_CONCURRENT_REPO_ANALYSES` | Variable | Optional. Default `5` |
 
-The backend refuses to start in production without `API_KEY` and `GITHUB_TOKEN`, refuses
-SQLite, and refuses `TRUST_PROXY_HEADERS=True` with `TRUSTED_PROXY_COUNT=0`. A missing `REDIS_URL` will also fail readiness.
+The backend refuses to start in production without `GITHUB_TOKEN`, refuses SQLite, and refuses
+`TRUST_PROXY_HEADERS=True` with `TRUSTED_PROXY_COUNT=0`. A missing `REDIS_URL` will also fail readiness.
 
 All variable names and defaults are documented in `backend/.env.example`.
 
@@ -60,14 +60,19 @@ All variable names and defaults are documented in `backend/.env.example`.
    No additional permissions are needed for reading public repos.
 3. Set an expiry date and copy the token once.
 
-**b4. `API_KEY`**
-Generate it locally:
+**b4. Optional `API_KEY` (casual deterrent only)**
+
+`API_KEY` is optional and applies only to POST analysis endpoints. GET endpoints are public.
+Because the matching `VITE_API_KEY` is embedded in the frontend bundle, this key is not a
+secret from users and is not the abuse-protection boundary; IP rate limits are the real
+protection. If you choose to configure it, generate it locally:
 
 ```sh
 python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
-Put the same value in the Space (`API_KEY`) and in Vercel (`VITE_API_KEY`).
+Set the value as `API_KEY` in the Space and `VITE_API_KEY` in Vercel. Leave both unset to
+disable the casual deterrent.
 
 ---
 
@@ -102,13 +107,13 @@ Tradeoffs:
 2. **Root Directory:** `frontend`. **Framework Preset:** Vite. Build command `npm run build`, output `dist`.
 3. Environment variables (Production):
    - `VITE_API_URL` = the Space's direct URL, `https://<HF_USER>-<SPACE_NAME>.hf.space` (no trailing slash)
-   - `VITE_API_KEY` = same value as the Space's `API_KEY`
+   - `VITE_API_KEY` = optional; set to the same value as `API_KEY` only if you configured it on the Space
 4. Deploy. Then set `CORS_ORIGINS` on the Space to the exact deployed origin and let the Space restart.
 
 **`VITE_*` values are public.** Vite inlines them into the JavaScript the browser downloads.
-Anyone can read `VITE_API_KEY` from the bundle. The key only deters casual abuse. Real protection
-comes from rate limits. Never put `GITHUB_TOKEN`, `GROQ_API_KEY`, or database credentials in a
-`VITE_` variable.
+Anyone can read `VITE_API_KEY` from the bundle; it is only a casual deterrent. IP rate limits
+are the real protection. GET endpoints are public and do not require this key. Never put
+`GITHUB_TOKEN`, `GROQ_API_KEY`, or database credentials in a `VITE_` variable.
 
 If `VITE_API_URL` is missing in a production build, the app shows "API URL not configured".
 
