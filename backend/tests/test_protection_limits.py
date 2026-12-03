@@ -3,7 +3,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from fastapi import BackgroundTasks, HTTPException
+from fastapi import BackgroundTasks, FastAPI, HTTPException
+from fastapi.testclient import TestClient
+from redis.exceptions import RedisError
 from starlette.requests import Request
 
 from app.api.dependencies import _require_api_key
@@ -597,6 +599,88 @@ def test_ip_rate_limiter_burst_within_same_second(fake_redis):
 
     results = [limiter.allow("203.0.113.10") for _ in range(3)]
     assert results == [True, True, False]
+
+
+def test_redis_rate_limit_failure_fails_open_for_repo_reads_only(monkeypatch):
+    class UnavailableRedis:
+        def incr(self, key):
+            raise RedisError("Redis unavailable")
+
+    unavailable_redis = UnavailableRedis()
+    monkeypatch.setattr(
+        repos_module,
+        "repo_read_rate_limiter",
+        IPRateLimiter(
+            60,
+            60,
+            redis_client=unavailable_redis,
+            key_prefix="read_test",
+            fail_open_on_redis_error=True,
+        ),
+    )
+    monkeypatch.setattr(
+        repos_module,
+        "repo_rate_limiter",
+        IPRateLimiter(20, 60, redis_client=unavailable_redis, key_prefix="analyze_test"),
+    )
+
+    repo = SimpleNamespace(
+        id=1,
+        github_url="https://github.com/octocat/hello-world",
+        repo_name="hello-world",
+        owner="octocat",
+        default_branch="main",
+        commit_sha=None,
+        updated_at=None,
+        status="ready",
+        summary="cached",
+        total_files=0,
+        discovered_files=0,
+        skipped_files=0,
+        truncated=False,
+    )
+
+    class FakeQuery:
+        def __init__(self, value=None, values=None):
+            self.value = value
+            self.values = values or []
+
+        def filter(self, *args):
+            return self
+
+        def first(self):
+            return self.value
+
+        def all(self):
+            return self.values
+
+    class FakeDB:
+        def query(self, model):
+            if model is repos_module.Repository:
+                return FakeQuery(value=repo)
+            return FakeQuery(values=[])
+
+    test_app = FastAPI()
+    test_app.include_router(repos_module.router)
+    test_app.dependency_overrides[repos_module._require_api_key] = lambda: None
+    test_app.dependency_overrides[repos_module.get_db] = FakeDB
+
+    with TestClient(test_app, raise_server_exceptions=False) as client:
+        read_response = client.get("/repos/1")
+        analyze_response = client.post(
+            "/repos/analyze",
+            json={"github_url": "https://github.com/octocat/new-repo"},
+        )
+
+    assert read_response.status_code == 200
+    assert read_response.json()["summary"] == "cached"
+    assert analyze_response.status_code == 503
+    assert analyze_response.json()["detail"] == (
+        "Rate limiter unavailable, try again shortly"
+    )
+    assert IPRateLimiter(1, 60, redis_client=unavailable_redis).allow(
+        "192.0.2.1", fail_open=True
+    )
 
 
 def _prepare_global_analysis_limit(monkeypatch, fake_redis, cached_repo=None):

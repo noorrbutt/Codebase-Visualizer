@@ -3,8 +3,9 @@ from __future__ import annotations
 import ipaddress
 import time
 
-from fastapi import Request
+from fastapi import HTTPException, Request
 from redis import Redis
+from redis.exceptions import RedisError
 
 from app.config import settings
 from app.logging import get_logger
@@ -20,11 +21,13 @@ class IPRateLimiter:
         window_seconds: int,
         redis_client: Redis | None = None,
         key_prefix: str = "default",
+        fail_open_on_redis_error: bool = False,
     ) -> None:
         self.max_requests = max_requests
         self.window_seconds = window_seconds
         self.key_prefix = key_prefix
         self._redis_client = redis_client
+        self.fail_open_on_redis_error = fail_open_on_redis_error
 
     @staticmethod
     def resolve_client_ip(request: Request) -> str:
@@ -59,7 +62,7 @@ class IPRateLimiter:
     def _get_redis_client(self) -> Redis:
         return self._redis_client or get_redis_client()
 
-    def allow(self, ip_address: str) -> bool:
+    def allow(self, ip_address: str, fail_open: bool = False) -> bool:
         """Fixed-window counter: O(1) redis ops per call.
 
         Requests are bucketed into non-overlapping windows of size
@@ -68,11 +71,21 @@ class IPRateLimiter:
         """
         now = time.time()
         window_id = int(now // self.window_seconds)
-        redis_client = self._get_redis_client()
-        key = f"rate_limit:{self.key_prefix}:{ip_address}:{window_id}"
-
-        count = int(redis_client.incr(key))
-        if count == 1:
-            redis_client.expire(key, self.window_seconds + 1)
+        try:
+            redis_client = self._get_redis_client()
+            key = f"rate_limit:{self.key_prefix}:{ip_address}:{window_id}"
+            count = int(redis_client.incr(key))
+            if count == 1:
+                redis_client.expire(key, self.window_seconds + 1)
+        except RedisError as exc:
+            logger.warning(
+                "Rate limiter Redis unavailable for {}: {}", self.key_prefix, exc
+            )
+            if fail_open or self.fail_open_on_redis_error:
+                return True
+            raise HTTPException(
+                status_code=503,
+                detail="Rate limiter unavailable, try again shortly",
+            ) from exc
 
         return count <= self.max_requests

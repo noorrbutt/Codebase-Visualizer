@@ -74,6 +74,7 @@ repo_read_rate_limiter = IPRateLimiter(
     max_requests=60,
     window_seconds=60,
     key_prefix="repo_read",
+    fail_open_on_redis_error=True,
 )
 
 
