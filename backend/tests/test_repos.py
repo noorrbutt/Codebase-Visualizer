@@ -344,7 +344,7 @@ def test_get_repo_by_name_is_case_insensitive_and_returns_graph(client):
         repo = Repository(
             owner="OctoCat",
             repo_name="Hello-World",
-            github_url="https://github.com/OctoCat/Hello-World",
+            github_url="https://github.com/octocat/hello-world",
             default_branch="main",
             commit_sha="0123456789abcdef0123456789abcdef01234567",
             status="ready",
@@ -390,6 +390,58 @@ def test_get_repo_by_name_returns_404_when_missing(client):
         "/repos/by-name/octocat/missing",
         headers={"X-API-Key": "test-api-key"},
     )
+
+    assert response.status_code == 404
+
+
+def test_get_repo_by_name_selects_root_analysis_when_scoped_analysis_exists(client):
+    with database_module.SessionLocal() as db:
+        scoped_repo = Repository(
+            owner="octocat",
+            repo_name="hello-world",
+            github_url="https://github.com/octocat/hello-world/tree/main/src",
+            default_branch="main",
+            status="ready",
+            summary="scoped",
+        )
+        db.add(scoped_repo)
+        db.flush()
+        root_repo = Repository(
+            owner="octocat",
+            repo_name="hello-world",
+            github_url="https://github.com/octocat/hello-world",
+            default_branch="main",
+            status="ready",
+            summary="root",
+        )
+        db.add(root_repo)
+        db.commit()
+        root_repo_id = root_repo.id
+
+    response = client.get("/repos/by-name/octocat/hello-world")
+
+    assert response.status_code == 200
+    assert response.json()["id"] == root_repo_id
+    assert response.json()["summary"] == "root"
+    assert response.json()["ref"] is None
+    assert response.json()["path"] is None
+
+
+def test_get_repo_by_name_returns_404_for_scoped_only_analysis(client):
+    with database_module.SessionLocal() as db:
+        db.add(
+            Repository(
+                owner="octocat",
+                repo_name="hello-world",
+                github_url="https://github.com/octocat/hello-world/tree/main/src",
+                default_branch="main",
+                status="ready",
+                summary="scoped",
+            )
+        )
+        db.commit()
+
+    response = client.get("/repos/by-name/octocat/hello-world")
 
     assert response.status_code == 404
 

@@ -11,7 +11,6 @@ from urllib.parse import quote
 
 import requests
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
@@ -1492,8 +1491,8 @@ def get_repo_by_name(owner: str, repo: str, db: Session = Depends(get_db)) -> An
     record = (
         db.query(Repository)
         .filter(
-            func.lower(Repository.owner) == owner.lower(),
-            func.lower(Repository.repo_name) == repo.lower(),
+            Repository.github_url
+            == _build_repo_key(owner, repo, None, None)
         )
         .first()
     )
