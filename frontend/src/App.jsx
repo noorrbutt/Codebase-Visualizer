@@ -270,6 +270,7 @@ export default function App() {
   const [reanalyzing, setReanalyzing] = useState(false);
   const [failureMessage, setFailureMessage] = useState("");
   const [retryUrl, setRetryUrl] = useState("");
+  const [unanalyzedRepo, setUnanalyzedRepo] = useState(null);
   const [pathname, setPathname] = useState(() => window.location.pathname);
   const pollRef = useRef(null);
   const routeGenerationRef = useRef(0);
@@ -537,6 +538,7 @@ export default function App() {
       setReanalyzing(false);
       setReanalysisError("");
       setPathname(currentPath);
+      setUnanalyzedRepo(null);
 
       if (repoPath) {
         setLoading(true);
@@ -577,7 +579,9 @@ export default function App() {
         if (!isCurrent()) return;
         setServerResponded(true);
         if (response.status === 404) {
-          await routeActionsRef.current.analyze(`https://github.com/${owner}/${repo}`, isCurrent);
+          setUnanalyzedRepo({ owner, repo, generation });
+          setLoading(false);
+          setView("unanalyzed");
           return;
         }
         if (!response.ok) throw new Error("Could not load repository");
@@ -628,6 +632,17 @@ export default function App() {
     setRetryUrl("");
     setReanalyzing(false);
     setReanalysisError("");
+    setUnanalyzedRepo(null);
+  };
+
+  const analyzeUnanalyzedRepo = () => {
+    if (!unanalyzedRepo) return;
+    const { owner, repo, generation } = unanalyzedRepo;
+    const isCurrent = () => routeGenerationRef.current === generation;
+    routeActionsRef.current.analyze(
+      `https://github.com/${owner}/${repo}`,
+      isCurrent,
+    );
   };
 
   return (
@@ -817,6 +832,22 @@ export default function App() {
           progressTotal={fileProgress.total}
           serverResponded={serverResponded}
         />
+      )}
+      {view === "unanalyzed" && unanalyzedRepo && (
+        <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "2rem", background: "var(--bg)", textAlign: "center" }}>
+          <div style={{ maxWidth: 480 }}>
+            <h1 style={{ fontFamily: "'Instrument Serif', Georgia, serif", fontSize: 32, fontWeight: 400, color: "var(--fg)", marginBottom: "1rem" }}>
+              {unanalyzedRepo.owner}/{unanalyzedRepo.repo} hasn&apos;t been analyzed yet
+            </h1>
+            <button
+              type="button"
+              onClick={analyzeUnanalyzedRepo}
+              style={{ padding: "12px 20px", background: "var(--fg)", color: "var(--surface)", border: "none", borderRadius: 8, cursor: "pointer", fontFamily: "'DM Sans', sans-serif", fontSize: 14, fontWeight: 500 }}
+            >
+              Analyze this repository
+            </button>
+          </div>
+        </div>
       )}
       {view === "dashboard" && data && (
         <DashboardPage

@@ -100,3 +100,27 @@ test("loads a cached analysis without polling repository status", async ({ page 
   await expect(page.getByRole("tab", { name: "Overview" })).toBeVisible({ timeout: 10_000 });
   expect(statusRequests).toBe(0);
 });
+
+test("asks before analyzing a repository that has not been analyzed", async ({ page }) => {
+  let analyzeRequests = 0;
+  await page.route("**/repos/by-name/example/missing", async (route) => {
+    await route.fulfill({ status: 404, json: { detail: "Repository not found" } });
+  });
+  await page.route("**/repos/analyze", async (route) => {
+    analyzeRequests += 1;
+    await route.fulfill({ json: { id: repo.id, status: "ready" } });
+  });
+  await page.route(`**/repos/${repo.id}`, async (route) => {
+    await route.fulfill({ json: repo });
+  });
+
+  await page.goto("/r/example/missing");
+  await expect(page.getByText("example/missing hasn't been analyzed yet")).toBeVisible({
+    timeout: 3_000,
+  });
+  expect(analyzeRequests).toBe(0);
+
+  await page.getByRole("button", { name: "Analyze this repository" }).click();
+  await expect(page.getByRole("tab", { name: "Overview" })).toBeVisible({ timeout: 10_000 });
+  expect(analyzeRequests).toBe(1);
+});
