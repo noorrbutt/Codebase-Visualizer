@@ -3,7 +3,7 @@ from unittest.mock import patch
 import pytest
 import requests
 
-from app.exceptions import RepoParseError
+from app.exceptions import RepoNotFoundError, RepoParseError
 from app.services.github import GithubService
 
 
@@ -162,3 +162,54 @@ def test_parse_repo_url_rejects_dot_segments_and_empty_url(url):
 )
 def test_parse_repo_url_accepts_valid_github_names(url, expected):
     assert GithubService().parse_repo_url(url) == expected
+
+
+def test_resolve_ref_treats_leading_path_segments_as_branch_name(monkeypatch):
+    service = GithubService()
+    checked_refs = []
+
+    def fake_get_commit_sha(owner, repo, branch):
+        checked_refs.append(branch)
+        if branch != "feature/login":
+            raise RepoNotFoundError(f"https://github.com/{owner}/{repo}")
+        return "a" * 40
+
+    monkeypatch.setattr(service, "get_commit_sha", fake_get_commit_sha)
+
+    assert service.resolve_ref("owner", "repo", "feature", "login/src") == (
+        "feature/login",
+        "src",
+    )
+    assert checked_refs == ["feature", "feature/login"]
+
+
+def test_resolve_ref_raises_when_no_candidate_exists(monkeypatch):
+    service = GithubService()
+    checked_refs = []
+
+    def fake_get_commit_sha(owner, repo, branch):
+        checked_refs.append(branch)
+        raise RepoNotFoundError(f"https://github.com/{owner}/{repo}")
+
+    monkeypatch.setattr(service, "get_commit_sha", fake_get_commit_sha)
+
+    with pytest.raises(RepoNotFoundError):
+        service.resolve_ref("owner", "repo", "feature", "login/src")
+
+    assert checked_refs == ["feature", "feature/login", "feature/login/src"]
+
+
+def test_resolve_ref_checks_at_most_four_candidates(monkeypatch):
+    service = GithubService()
+    checked_refs = []
+
+    def fake_get_commit_sha(owner, repo, branch):
+        checked_refs.append(branch)
+        raise RepoNotFoundError(f"https://github.com/{owner}/{repo}")
+
+    monkeypatch.setattr(service, "get_commit_sha", fake_get_commit_sha)
+
+    with pytest.raises(RepoNotFoundError):
+        service.resolve_ref("owner", "repo", "feature", "a/b/c/d/e")
+
+    assert checked_refs == ["feature", "feature/a", "feature/a/b", "feature/a/b/c"]

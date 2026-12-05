@@ -1317,6 +1317,10 @@ async def analyze_repo(
     owner, repo_name, ref, path = github_service.parse_repo_url(
         str(payload.github_url)
     )
+    if path is not None and ref is not None:
+        ref, path = await asyncio.to_thread(
+            github_service.resolve_ref, owner, repo_name, ref, path
+        )
     repo_key = _build_repo_key(owner, repo_name, ref, path)
     lock_token = await repo_lock_manager.acquire(repo_key)
     if lock_token is None:

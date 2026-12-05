@@ -232,6 +232,28 @@ class GithubService:
         response.raise_for_status()
         return response.json()["sha"]
 
+    def resolve_ref(
+        self, owner: str, repo: str, ref: str, path: str
+    ) -> tuple[str, str | None]:
+        path_parts = path.split("/")
+        candidate_ref = ref
+        candidate_count = min(4, len(path_parts) + 1)
+
+        for consumed_parts in range(candidate_count):
+            if consumed_parts:
+                candidate_ref += f"/{path_parts[consumed_parts - 1]}"
+            try:
+                self.get_commit_sha(owner, repo, candidate_ref)
+            except RepoNotFoundError:
+                continue
+
+            remaining_path = "/".join(path_parts[consumed_parts:]) or None
+            return candidate_ref, remaining_path
+
+        raise RepoNotFoundError(
+            f"https://github.com/{owner}/{repo}/tree/{ref}/{path}"
+        )
+
     def get_file_tree(
         self, owner: str, repo: str, ref: str, path_prefix: str | None = None
     ) -> FileTreeResult:

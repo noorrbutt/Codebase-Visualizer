@@ -1039,6 +1039,15 @@ def test_analyze_canonicalizes_repository_url_variants(client, monkeypatch):
             "full_name": "Owner/Repo",
         },
     )
+
+    def fake_get_commit_sha(owner, repo, branch):
+        if branch != "main":
+            raise RepoNotFoundError(f"https://github.com/{owner}/{repo}")
+        return "a" * 40
+
+    monkeypatch.setattr(
+        repos_module.github_service, "get_commit_sha", fake_get_commit_sha
+    )
     monkeypatch.setattr(
         repos_module, "_build_repo_analysis_with_timeout", lambda *args, **kwargs: None
     )
