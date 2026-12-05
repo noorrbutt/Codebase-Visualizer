@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import PurePosixPath
 
 
@@ -10,6 +11,10 @@ def infer_file_role(path: str) -> str:
     normalized = path.lower().replace("\\", "/")
     parts = PurePosixPath(normalized).parts
     basename = parts[-1] if parts else ""
+    basename_words = {
+        word[:-1] if word.endswith("s") else word
+        for word in re.split(r"[_.-]+", basename)
+    }
 
     if (
         any(part in {"test", "tests", "__tests__"} for part in parts[:-1])
@@ -24,11 +29,11 @@ def infer_file_role(path: str) -> str:
     if "static" in parts or "assets" in parts or "public" in parts:
         return "static"
     if any(part in {"routes", "router", "routers", "api"} for part in parts[:-1]) or any(
-        token in basename for token in ("route", "router", "api")
+        token in basename_words for token in ("route", "router", "api")
     ):
         return "api_router"
     if any(part in {"models", "schema", "schemas"} for part in parts[:-1]) or any(
-        token in basename for token in ("model", "schema")
+        token in basename_words for token in ("model", "schema")
     ):
         return "data_model"
     if basename.startswith(("config.", "settings.")) or basename in {
@@ -39,7 +44,7 @@ def infer_file_role(path: str) -> str:
     if "services" in parts[:-1]:
         return "service"
     if any(part in {"utils", "helpers"} for part in parts[:-1]) or any(
-        token in basename for token in ("util", "helper")
+        token in basename_words for token in ("util", "helper")
     ):
         return "utility"
     return "unknown"
