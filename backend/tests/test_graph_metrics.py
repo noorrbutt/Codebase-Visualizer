@@ -47,6 +47,16 @@ def test_graph_metrics_find_self_contained_cycle_and_orphan():
     assert metrics["orphans"] == ["orphan.py"]
 
 
+def test_graph_metrics_exclude_non_source_and_test_files_from_orphans():
+    metrics = compute_graph_metrics(
+        ["README.md", "styles.css", "index.html", "test_x.py", "app.py"],
+        [],
+    )
+
+    assert metrics["orphan_count"] == 1
+    assert metrics["orphans"] == ["app.py"]
+
+
 def test_graph_metrics_respect_result_limits():
     nodes = [f"node-{index:02}.py" for index in range(25)]
     edges = [

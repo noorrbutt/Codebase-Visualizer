@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from pathlib import PurePosixPath
 from typing import TypedDict
+
+from app.services.heuristics import infer_file_role
 
 
 class GraphEdge(TypedDict):
@@ -98,7 +101,12 @@ def compute_graph_metrics(
         return [{"path": path, "count": count} for path, count in ranked[:5]]
 
     orphans = [
-        path for path in paths if fan_in[path] == 0 and fan_out[path] == 0
+        path
+        for path in paths
+        if fan_in[path] == 0
+        and fan_out[path] == 0
+        and PurePosixPath(path).suffix.lower() not in {".md", ".css", ".html"}
+        and infer_file_role(path) != "test"
     ]
     return {
         "cycle_count": len(components),
