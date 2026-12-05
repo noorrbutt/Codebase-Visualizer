@@ -1079,7 +1079,12 @@ async def _build_repo_analysis(
         blob_sha_by_path = {item["path"]: item.get("sha") for item in tree_items}
 
         for path, content in contents.items():
-            result = code_parser.parse(path, content)
+            try:
+                result = code_parser.parse(path, content)
+            except Exception as exc:
+                logger.warning("Failed to parse repository file {}: {}", path, exc)
+                failed_paths.append(path)
+                continue
             parsed_results[path] = result["imports"]
             node_records.append(
                 FileNode(
@@ -1090,6 +1095,15 @@ async def _build_repo_analysis(
                     import_count=len(result["imports"]),
                 )
             )
+
+        if len(failed_paths) * 10 > len(file_paths):
+            await asyncio.to_thread(
+                _mark_repo_analysis_failed,
+                repo_id,
+                f"Failed to process {len(failed_paths)} of {len(file_paths)} repository files; "
+                "more than 10% could not be processed.",
+            )
+            return
 
         typescript_config = await asyncio.to_thread(
             github_service.get_typescript_config, owner, repo_name, commit_sha

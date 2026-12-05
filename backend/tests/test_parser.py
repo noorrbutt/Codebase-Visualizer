@@ -1,3 +1,8 @@
+import asyncio
+from types import SimpleNamespace
+
+import app.services.parser as parser_module
+import app.api.routes.repos as repos_module
 from app.api.routes.repos import _build_edges
 from app.exceptions import RepoParseError
 from app.services.github import GithubService
@@ -48,6 +53,91 @@ def test_parse_python_relative_from_import_keeps_leading_dots():
     )["imports"]
 
     assert imports == [".", ".sibling", "..package", "..package.module"]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "1+" * 5000 + "1",
+        "value = \x00",
+    ],
+)
+def test_parse_python_falls_back_for_unusual_ast_errors(content):
+    result = CodeParser().parse("broken.py", content)
+
+    assert result["language"] == "python"
+    assert isinstance(result["imports"], list)
+
+
+@pytest.mark.parametrize("error_type", [ValueError, RecursionError, MemoryError])
+def test_parse_python_uses_regex_fallback_for_ast_errors(monkeypatch, error_type):
+    def fail_ast_parse(content):
+        raise error_type("AST parsing failed")
+
+    monkeypatch.setattr(
+        parser_module, "ast", SimpleNamespace(parse=fail_ast_parse)
+    )
+
+    assert CodeParser().parse("broken.py", "import fallback_module\n")["imports"] == [
+        "fallback_module"
+    ]
+
+
+def test_repo_analysis_applies_failed_file_threshold_to_parse_errors(monkeypatch):
+    file_paths = [f"src/file_{index}.py" for index in range(20)]
+    failed_parse_paths = set(file_paths[:3])
+    tree_items = [{"path": path} for path in file_paths]
+    contents = {path: "content" for path in file_paths}
+    marked_failures = []
+
+    monkeypatch.setattr(
+        repos_module, "_set_repo_analysis_stage", lambda *args: None
+    )
+    monkeypatch.setattr(
+        repos_module, "_get_or_store_repo_commit_sha", lambda *args: "a" * 40
+    )
+    monkeypatch.setattr(
+        repos_module.github_service,
+        "parse_repo_url",
+        lambda url: ("owner", "repo", "main", None),
+    )
+    monkeypatch.setattr(
+        repos_module.github_service, "get_file_tree", lambda *args: tree_items
+    )
+    monkeypatch.setattr(
+        repos_module, "_update_repo_fetch_progress", lambda *args: None
+    )
+    monkeypatch.setattr(
+        repos_module.github_service,
+        "fetch_files_concurrent",
+        lambda *args, **kwargs: (contents, []),
+    )
+
+    def parse_file(path, content):
+        if path in failed_parse_paths:
+            raise ValueError("unparseable file")
+        return {"language": "python", "line_count": 1, "imports": []}
+
+    monkeypatch.setattr(repos_module.code_parser, "parse", parse_file)
+    monkeypatch.setattr(
+        repos_module,
+        "_mark_repo_analysis_failed",
+        lambda repo_id, message: marked_failures.append((repo_id, message)),
+    )
+
+    asyncio.run(
+        repos_module._build_repo_analysis(
+            123, "owner", "repo", "https://github.com/owner/repo", "main"
+        )
+    )
+
+    assert marked_failures == [
+        (
+            123,
+            "Failed to process 3 of 20 repository files; "
+            "more than 10% could not be processed.",
+        )
+    ]
 
 
 def test_parse_js_imports():

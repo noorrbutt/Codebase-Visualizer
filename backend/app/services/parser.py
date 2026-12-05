@@ -52,7 +52,7 @@ class CodeParser:
     def _parse_python(self, content: str) -> list[str]:
         try:
             tree = ast.parse(content)
-        except SyntaxError:
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
             return self._parse_python_regex(content)
 
         imports: list[str] = []
