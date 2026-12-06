@@ -161,10 +161,40 @@ def test_python_absolute_suffix_matching_ignores_ambiguous_names():
 
     assert _resolve_python_absolute_import("app.models", module_map) is None
     assert _resolve_python_absolute_import("models", module_map) is None
-    assert (
-        _resolve_python_absolute_import("models", {"backend.app.models": "backend/app/models.py"})
-        == "backend/app/models.py"
-    )
+    assert _resolve_python_absolute_import(
+        "models", {"backend.app.models": "backend/app/models.py"}
+    ) is None
+
+
+def test_python_single_segment_import_does_not_match_unrelated_nested_module():
+    parsed = {
+        "consumer.py": ["config"],
+        "app/config.py": [],
+    }
+
+    assert _build_edges(parsed) == []
+
+
+@pytest.mark.parametrize(
+    ("target", "expected_target"),
+    [
+        ("config.py", "config.py"),
+        ("src/config.py", "src/config.py"),
+    ],
+)
+def test_python_single_segment_import_resolves_at_project_roots(
+    target, expected_target
+):
+    parsed = {
+        "consumer.py": ["config"],
+        target: [],
+    }
+
+    edges = _build_edges(parsed)
+
+    assert [(edge.source, edge.target) for edge in edges] == [
+        ("consumer.py", expected_target)
+    ]
 
 
 def test_python_relative_imports_use_package_levels_and_submodules():

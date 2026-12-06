@@ -252,6 +252,13 @@ def _resolve_python_relative_import(
 def _resolve_python_absolute_import(
     import_path: str, module_map: dict[str, str]
 ) -> str | None:
+    if len(import_path.split(".")) == 1:
+        for key in (import_path, f"src.{import_path}"):
+            path = module_map.get(key)
+            if path and path.endswith(".py"):
+                return path
+        return None
+
     if import_path in module_map and module_map[import_path].endswith(".py"):
         return module_map[import_path]
 
@@ -260,9 +267,7 @@ def _resolve_python_absolute_import(
         for key, path in module_map.items()
         if path.endswith(".py") and key.endswith(f".{import_path}")
     }
-    if len(import_path.split(".")) >= 2 or len(matches) == 1:
-        return next(iter(matches)) if len(matches) == 1 else None
-    return None
+    return next(iter(matches)) if len(matches) == 1 else None
 
 
 def _normalize_import(import_value: str) -> str:
