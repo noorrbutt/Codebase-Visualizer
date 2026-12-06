@@ -1175,7 +1175,7 @@ def test_build_repo_analysis_with_timeout_sets_failed_when_slot_unavailable(clie
         repo = db.get(Repository, repo_id)
         assert repo is not None
         assert repo.status == "failed"
-        assert repo.error_message == "Analysis failed"
+        assert repo.error_message == "Server busy, please retry in a minute"
         assert repo.locked_at is None
         assert repo.worker_id is None
 
@@ -2206,6 +2206,85 @@ def test_resume_pending_repo_analyses_schedules_background_tasks(tmp_path, monke
     assert len(scheduled) == 1
 
 
+def test_resume_pending_repo_analyses_runs_repos_sequentially(tmp_path, monkeypatch):
+    import asyncio
+
+    db_path = tmp_path / "pending-sequential.db"
+    engine = create_engine(f"sqlite:///{db_path}", connect_args={"check_same_thread": False})
+    test_session_local = sessionmaker(
+        bind=engine, autoflush=False, autocommit=False, expire_on_commit=False
+    )
+    monkeypatch.setattr(database_module, "engine", engine)
+    monkeypatch.setattr(database_module, "SessionLocal", test_session_local)
+    monkeypatch.setattr(repos_module, "SessionLocal", test_session_local)
+    Base.metadata.create_all(bind=engine)
+
+    with test_session_local() as db:
+        db.add_all(
+            [
+                Repository(
+                    github_url=f"https://github.com/octocat/repo-{index}",
+                    repo_name=f"repo-{index}",
+                    owner="octocat",
+                    default_branch="main",
+                    status="parsing",
+                )
+                for index in range(2)
+            ]
+        )
+        db.commit()
+        expected_ids = [
+            repo.id
+            for repo in db.query(Repository)
+            .filter(Repository.status == "parsing")
+            .order_by(Repository.id)
+            .all()
+        ]
+
+    monkeypatch.setattr(repos_module, "RedisMutex", FakeStartupMutex)
+    original_get_running_loop = asyncio.get_running_loop
+    scheduled = []
+    events = []
+
+    class CapturingLoop:
+        def __init__(self, loop):
+            self.loop = loop
+
+        def create_task(self, coroutine):
+            task = self.loop.create_task(coroutine)
+            scheduled.append(task)
+            return task
+
+    monkeypatch.setattr(
+        repos_module.asyncio,
+        "get_running_loop",
+        lambda: CapturingLoop(original_get_running_loop()),
+    )
+
+    async def fake_build(repo_id, *args, **kwargs):
+        events.append(("start", repo_id))
+        await asyncio.sleep(0)
+        events.append(("end", repo_id))
+
+    monkeypatch.setattr(
+        repos_module, "_build_repo_analysis_with_timeout", fake_build
+    )
+
+    async def run_resume():
+        await repos_module.resume_pending_repo_analyses()
+        await asyncio.gather(*scheduled)
+
+    asyncio.run(run_resume())
+
+    assert len(scheduled) == 1
+    assert events == [
+        ("start", expected_ids[0]),
+        ("end", expected_ids[0]),
+        ("start", expected_ids[1]),
+        ("end", expected_ids[1]),
+    ]
+
+
 def test_deleting_repository_cascades_to_related_rows(client):
     with database_module.SessionLocal() as db:
         repo = Repository(
@@ -2310,7 +2389,7 @@ def test_resume_pending_repo_analyses_reclaims_recent_and_stale_rows(tmp_path, m
 
     asyncio.run(repos_module.resume_pending_repo_analyses())
 
-    assert len(scheduled) == 2
+    assert len(scheduled) == 1
     with test_session_local() as db:
         repo = db.query(Repository).filter(Repository.repo_name == "recent").first()
         assert repo is not None

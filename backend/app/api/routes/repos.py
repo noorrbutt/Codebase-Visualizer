@@ -1223,7 +1223,11 @@ async def _build_repo_analysis_with_timeout(
             slot_token = await acquire_repo_analysis_slot()
             if slot_token is None:
                 logger.info("Skipping repo analysis {} because the concurrent cap is already reached", repo_id)
-                await asyncio.to_thread(_mark_repo_analysis_failed, repo_id)
+                await asyncio.to_thread(
+                    _mark_repo_analysis_failed,
+                    repo_id,
+                    "Server busy, please retry in a minute",
+                )
                 return
         summary_context = await asyncio.wait_for(
             _build_repo_analysis(
@@ -1257,6 +1261,13 @@ async def _build_repo_analysis_with_timeout(
             await release_repo_analysis_slot(slot_token)
 
 
+async def _resume_repo_analyses_sequentially(
+    repos: list[tuple[int, str, str, str, str]],
+) -> None:
+    for repo_args in repos:
+        await _build_repo_analysis_with_timeout(*repo_args)
+
+
 async def resume_pending_repo_analyses() -> None:
     # Try to acquire a global startup reclaim lock so multiple workers
     # don't race to reclaim the same stale repos simultaneously.
@@ -1273,6 +1284,7 @@ async def resume_pending_repo_analyses() -> None:
         reclaimed = 0
         skipped = 0
         worker_id = uuid.uuid4().hex
+        reclaimed_repos = []
 
         for repo in pending_repos:
             rows = (
@@ -1291,31 +1303,38 @@ async def resume_pending_repo_analyses() -> None:
             )
             if rows:
                 db.commit()
-                try:
-                    loop = asyncio.get_running_loop()
-                    loop.create_task(
-                        _build_repo_analysis_with_timeout(
-                            repo.id,
-                            repo.owner,
-                            repo.repo_name,
-                            repo.github_url,
-                            repo.default_branch,
-                        )
-                    )
-                except RuntimeError:
-                    logger.error(
-                        "resume_pending_repo_analyses called outside running loop, skipping - repo {} left for another worker to reclaim",
+                reclaimed_repos.append(
+                    (
                         repo.id,
+                        repo.owner,
+                        repo.repo_name,
+                        repo.github_url,
+                        repo.default_branch,
                     )
-                    # leave the claim so another worker may reclaim later
-                    skipped += 1
-                    continue
-
+                )
                 reclaimed += 1
-                logger.info("Rescheduled pending analysis for repo {} (reclaimed)", repo.id)
             else:
                 skipped += 1
                 logger.info("Skipped pending repo {} — currently locked by another worker", repo.id)
+
+        if reclaimed_repos:
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                for repo_args in reclaimed_repos:
+                    logger.error(
+                        "resume_pending_repo_analyses called outside running loop, skipping - repo {} left for another worker to reclaim",
+                        repo_args[0],
+                    )
+                skipped += len(reclaimed_repos)
+                reclaimed = 0
+            else:
+                loop.create_task(_resume_repo_analyses_sequentially(reclaimed_repos))
+                for repo_args in reclaimed_repos:
+                    logger.info(
+                        "Rescheduled pending analysis for repo {} (reclaimed)",
+                        repo_args[0],
+                    )
 
         logger.info("Resume pending analyses summary: reclaimed={} skipped={}", reclaimed, skipped)
     finally:
