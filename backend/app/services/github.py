@@ -116,7 +116,10 @@ class GithubService:
         raise requests.RequestException(f"GitHub request failed for {url}")
 
     def _raise_for_rate_limit(self, response: requests.Response, owner: str, repo: str) -> None:
-        payload = response.json()
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = {}
         message = payload.get("message", "")
         remaining = response.headers.get("X-RateLimit-Remaining")
         reset = response.headers.get("X-RateLimit-Reset")
@@ -151,7 +154,7 @@ class GithubService:
                 f"GitHub API rate limit exceeded, try again after {reset_time}"
             )
 
-        raise RepoPrivateError(f"https://github.com/{owner}/{repo}")
+        raise requests.HTTPError("GitHub denied access (403)")
 
     def _validate_branch(self, branch: str) -> None:
         if not branch:

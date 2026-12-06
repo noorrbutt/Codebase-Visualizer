@@ -5,7 +5,7 @@ import threading
 import pytest
 import requests
 
-from app.exceptions import GithubRateLimitError, RepoNotFoundError, RepoParseError, RepoPrivateError
+from app.exceptions import GithubRateLimitError, RepoNotFoundError, RepoParseError
 from app.services.github import GithubService
 
 
@@ -399,7 +399,7 @@ def test_get_repo_metadata_raises_secondary_rate_limit(monkeypatch):
         service.get_repo_metadata("octocat", "hello-world")
 
 
-def test_get_repo_metadata_raises_repo_private_error_for_generic_403(monkeypatch):
+def test_get_repo_metadata_raises_access_denied_for_generic_403(monkeypatch):
     service = GithubService()
 
     def fake_get(url, headers=None, timeout=None):
@@ -411,7 +411,25 @@ def test_get_repo_metadata_raises_repo_private_error_for_generic_403(monkeypatch
 
     monkeypatch.setattr("app.services.github.requests.get", fake_get)
 
-    with pytest.raises(RepoPrivateError):
+    with pytest.raises(requests.HTTPError, match="GitHub denied access \\(403\\)"):
+        service.get_repo_metadata("octocat", "hello-world")
+
+
+def test_get_repo_metadata_handles_html_body_for_generic_403(monkeypatch):
+    service = GithubService()
+
+    class HtmlErrorResponse(DummyResponse):
+        def json(self):
+            raise ValueError("Invalid JSON")
+
+    monkeypatch.setattr(
+        "app.services.github.requests.get",
+        lambda *args, **kwargs: HtmlErrorResponse(
+            403, headers={"X-RateLimit-Remaining": "10"}
+        ),
+    )
+
+    with pytest.raises(requests.HTTPError, match="GitHub denied access \\(403\\)"):
         service.get_repo_metadata("octocat", "hello-world")
 
 
