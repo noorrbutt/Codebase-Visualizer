@@ -15,6 +15,7 @@ from app.api.routes.repos import (
 from app.config import settings
 from app.exceptions import (
     AIServiceError,
+    GithubAccessError,
     GithubRateLimitError,
     RepoNotFoundError,
     RepoParseError,
@@ -105,6 +106,11 @@ def handle_repo_not_found(request: Request, exc: RepoNotFoundError) -> JSONRespo
 
 @app.exception_handler(RepoPrivateError)
 def handle_repo_private(request: Request, exc: RepoPrivateError) -> JSONResponse:
+    return JSONResponse(status_code=403, content={"detail": str(exc)})
+
+
+@app.exception_handler(GithubAccessError)
+def handle_github_access(request: Request, exc: GithubAccessError) -> JSONResponse:
     return JSONResponse(status_code=403, content={"detail": str(exc)})
 
 

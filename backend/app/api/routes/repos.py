@@ -28,6 +28,7 @@ from app.schemas.repository import (
 )
 from app.exceptions import (
     AIServiceError,
+    GithubAccessError,
     GithubRateLimitError,
     RepoNotFoundError,
     RepoPrivateError,
@@ -678,7 +679,15 @@ def _mark_repo_analysis_failed(
 
 
 def _analysis_error_message(exc: Exception) -> str:
-    if isinstance(exc, (GithubRateLimitError, RepoNotFoundError, RepoPrivateError)):
+    if isinstance(
+        exc,
+        (
+            GithubAccessError,
+            GithubRateLimitError,
+            RepoNotFoundError,
+            RepoPrivateError,
+        ),
+    ):
         return str(exc)
     return "Analysis failed"
 

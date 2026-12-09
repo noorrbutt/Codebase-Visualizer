@@ -20,6 +20,7 @@ import app.services.rate_limit as rate_limit_module
 from app.database import Base
 from app.exceptions import (
     AIBudgetExceededError,
+    GithubAccessError,
     GithubRateLimitError,
     RepoNotFoundError,
     RepoPrivateError,
@@ -1130,6 +1131,28 @@ def test_analyze_rejects_when_concurrency_cap_is_exhausted(client, monkeypatch):
     assert response.json()["detail"] == "Too many repository analyses are currently running"
 
 
+def test_analyze_returns_forbidden_when_github_denies_access(client, monkeypatch):
+    monkeypatch.setattr(repos_module.repo_rate_limiter, "allow", lambda ip: True)
+    monkeypatch.setattr(repos_module, "_allow_repo_analysis_ip", lambda limiter, ip: True)
+    monkeypatch.setattr(repos_module.repo_global_analysis_rate_limiter, "allow", lambda ip: True)
+
+    def deny_access(owner, repo):
+        raise GithubAccessError()
+
+    monkeypatch.setattr(repos_module.github_service, "get_repo_metadata", deny_access)
+    test_client = TestClient(app, raise_server_exceptions=False)
+
+    with test_client:
+        response = test_client.post(
+            "/repos/analyze",
+            json={"github_url": "https://github.com/octocat/hello-world"},
+            headers={"X-API-Key": "test-api-key"},
+        )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == "GitHub denied access to this repository"
+
+
 def test_build_repo_analysis_with_timeout_sets_failed_when_slot_unavailable(client, monkeypatch):
     async def reject_acquire() -> str | None:
         return None
@@ -1183,6 +1206,10 @@ def test_build_repo_analysis_with_timeout_sets_failed_when_slot_unavailable(clie
 @pytest.mark.parametrize(
     ("failure", "expected_error"),
     [
+        (
+            GithubAccessError(),
+            "GitHub denied access to this repository",
+        ),
         (GithubRateLimitError("GitHub rate limit reached"), "GitHub rate limit reached"),
         (
             RepoNotFoundError("https://github.com/octocat/missing"),

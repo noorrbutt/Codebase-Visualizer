@@ -33,6 +33,11 @@ class GithubRateLimitError(Exception):
         return self.message
 
 
+class GithubAccessError(Exception):
+    def __str__(self) -> str:
+        return "GitHub denied access to this repository"
+
+
 class AIServiceError(Exception):
     def __init__(self, message: str) -> None:
         self.message = message

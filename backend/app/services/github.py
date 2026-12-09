@@ -13,6 +13,7 @@ import requests
 
 from app.config import settings
 from app.exceptions import (
+    GithubAccessError,
     GithubRateLimitError,
     RepoNotFoundError,
     RepoParseError,
@@ -154,7 +155,7 @@ class GithubService:
                 f"GitHub API rate limit exceeded, try again after {reset_time}"
             )
 
-        raise requests.HTTPError("GitHub denied access (403)")
+        raise GithubAccessError()
 
     def _validate_branch(self, branch: str) -> None:
         if not branch:

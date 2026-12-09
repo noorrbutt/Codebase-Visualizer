@@ -5,7 +5,12 @@ import threading
 import pytest
 import requests
 
-from app.exceptions import GithubRateLimitError, RepoNotFoundError, RepoParseError
+from app.exceptions import (
+    GithubAccessError,
+    GithubRateLimitError,
+    RepoNotFoundError,
+    RepoParseError,
+)
 from app.services.github import GithubService
 
 
@@ -411,7 +416,7 @@ def test_get_repo_metadata_raises_access_denied_for_generic_403(monkeypatch):
 
     monkeypatch.setattr("app.services.github.requests.get", fake_get)
 
-    with pytest.raises(requests.HTTPError, match="GitHub denied access \\(403\\)"):
+    with pytest.raises(GithubAccessError, match="GitHub denied access to this repository"):
         service.get_repo_metadata("octocat", "hello-world")
 
 
@@ -429,7 +434,7 @@ def test_get_repo_metadata_handles_html_body_for_generic_403(monkeypatch):
         ),
     )
 
-    with pytest.raises(requests.HTTPError, match="GitHub denied access \\(403\\)"):
+    with pytest.raises(GithubAccessError, match="GitHub denied access to this repository"):
         service.get_repo_metadata("octocat", "hello-world")
 
 
