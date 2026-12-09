@@ -1364,16 +1364,14 @@ async def analyze_repo(
     owner, repo_name, ref, path = github_service.parse_repo_url(
         str(payload.github_url)
     )
-    if path is not None and ref is not None:
-        ref, path = await asyncio.to_thread(
-            github_service.resolve_ref, owner, repo_name, ref, path
-        )
     repo_key = _build_repo_key(owner, repo_name, ref, path)
-    lock_token = await repo_lock_manager.acquire(repo_key)
+    lock_key = repo_key
+    lock_token = await repo_lock_manager.acquire(lock_key)
     if lock_token is None:
         raise HTTPException(
             status_code=409, detail="Repository analysis is already in progress"
         )
+    held_locks = [(lock_key, lock_token)]
 
     slot_token: str | None = None
     try:
@@ -1404,6 +1402,33 @@ async def analyze_repo(
                 detail="Rate limit exceeded for repository analysis from this IP",
                 headers={"Retry-After": "3600"},
             )
+
+            ref, path = await asyncio.to_thread(
+                github_service.resolve_ref, owner, repo_name, ref, path
+            )
+            resolved_repo_key = _build_repo_key(owner, repo_name, ref, path)
+            if resolved_repo_key != repo_key:
+                resolved_lock_token = await repo_lock_manager.acquire(
+                    resolved_repo_key
+                )
+                if resolved_lock_token is None:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Repository analysis is already in progress",
+                    )
+                held_locks.append((resolved_repo_key, resolved_lock_token))
+                repo_key = resolved_repo_key
+
+                cached_repo = await asyncio.to_thread(
+                    _get_fresh_repo_analysis, repo_key, payload.force
+                )
+                if cached_repo is not None:
+                    return AnalyzeResponse(
+                        **cached_repo,
+                        status="ready",
+                        nodes=[],
+                        edges=[],
+                    )
 
         if not await asyncio.to_thread(repo_global_analysis_rate_limiter.allow, "all"):
             raise HTTPException(
@@ -1477,7 +1502,8 @@ async def analyze_repo(
             await release_repo_analysis_slot(slot_token)
         raise
     finally:
-        await repo_lock_manager.release(repo_key, lock_token)
+        for held_lock_key, held_lock_token in held_locks:
+            await repo_lock_manager.release(held_lock_key, held_lock_token)
 
 
 @router.get(

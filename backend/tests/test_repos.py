@@ -4,6 +4,7 @@ import asyncio
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -485,6 +486,144 @@ def test_analyze_reuses_ready_repo_within_cache_ttl(client, monkeypatch):
         repos = db.query(Repository).all()
         assert len(repos) == 1
         assert repos[0].status == "ready"
+
+
+def test_scoped_cache_hit_skips_github_ref_resolution(client, monkeypatch):
+    with database_module.SessionLocal() as db:
+        repo = Repository(
+            owner="octocat",
+            repo_name="hello-world",
+            github_url="https://github.com/octocat/hello-world/tree/main/src",
+            default_branch="main",
+            status="ready",
+            summary="cached scoped summary",
+        )
+        db.add(repo)
+        db.commit()
+        repo_id = repo.id
+
+    resolve_ref = Mock(
+        side_effect=AssertionError("cache hit should not resolve the ref")
+    )
+    monkeypatch.setattr(repos_module.github_service, "resolve_ref", resolve_ref)
+    monkeypatch.setattr(
+        repos_module.github_service,
+        "get_repo_metadata",
+        lambda *args, **kwargs: pytest.fail("cache hit should not call GitHub"),
+    )
+    monkeypatch.setattr(repos_module.repo_rate_limiter, "allow", lambda ip: True)
+
+    response = client.post(
+        "/repos/analyze",
+        json={"github_url": "https://github.com/octocat/hello-world/tree/main/src"},
+        headers={"X-API-Key": "test-api-key"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["id"] == repo_id
+    assert response.json()["summary"] == "cached scoped summary"
+    resolve_ref.assert_not_called()
+
+
+def test_slashed_branch_cache_hit_checks_resolved_key(client, monkeypatch):
+    with database_module.SessionLocal() as db:
+        repo = Repository(
+            owner="octocat",
+            repo_name="hello-world",
+            github_url=(
+                "https://github.com/octocat/hello-world/tree/feature%2Flogin/src"
+            ),
+            default_branch="feature/login",
+            status="ready",
+            summary="cached slashed-branch summary",
+        )
+        db.add(repo)
+        db.commit()
+        repo_id = repo.id
+
+    resolve_ref = Mock(return_value=("feature/login", "src"))
+    monkeypatch.setattr(repos_module.github_service, "resolve_ref", resolve_ref)
+    monkeypatch.setattr(repos_module.repo_rate_limiter, "allow", lambda ip: True)
+    monkeypatch.setattr(repos_module, "_allow_repo_analysis_ip", lambda limiter, ip: True)
+    monkeypatch.setattr(
+        repos_module.repo_global_analysis_rate_limiter,
+        "allow",
+        lambda ip: pytest.fail("resolved cache hit should not use global quota"),
+    )
+    monkeypatch.setattr(
+        repos_module.github_service,
+        "get_repo_metadata",
+        lambda *args, **kwargs: pytest.fail("resolved cache hit should not fetch metadata"),
+    )
+
+    response = client.post(
+        "/repos/analyze",
+        json={
+            "github_url": "https://github.com/octocat/hello-world/tree/feature/login/src"
+        },
+        headers={"X-API-Key": "test-api-key"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["id"] == repo_id
+    assert response.json()["summary"] == "cached slashed-branch summary"
+    resolve_ref.assert_called_once_with("octocat", "hello-world", "feature", "login/src")
+
+
+def test_slashed_branch_resolution_follows_ip_limit_before_global_limit(
+    client, monkeypatch
+):
+    events = []
+    monkeypatch.setattr(repos_module.repo_rate_limiter, "allow", lambda ip: True)
+
+    def allow_ip(limiter, client_ip):
+        events.append("ip")
+        return True
+
+    def resolve_ref(owner, repo, ref, path):
+        events.append("resolve")
+        assert (owner, repo, ref, path) == (
+            "octocat",
+            "hello-world",
+            "feature",
+            "login/src",
+        )
+        return "feature/login", "src"
+
+    def allow_global(client_ip):
+        events.append("global")
+        return True
+
+    monkeypatch.setattr(repos_module, "_allow_repo_analysis_ip", allow_ip)
+    monkeypatch.setattr(repos_module.github_service, "resolve_ref", resolve_ref)
+    monkeypatch.setattr(repos_module.repo_global_analysis_rate_limiter, "allow", allow_global)
+    monkeypatch.setattr(
+        repos_module.github_service,
+        "get_repo_metadata",
+        lambda owner, repo: {"default_branch": "main"},
+    )
+    monkeypatch.setattr(
+        repos_module, "_build_repo_analysis_with_timeout", lambda *args, **kwargs: None
+    )
+
+    response = client.post(
+        "/repos/analyze",
+        json={
+            "github_url": "https://github.com/octocat/hello-world/tree/feature/login/src"
+        },
+        headers={"X-API-Key": "test-api-key"},
+    )
+
+    assert response.status_code == 200
+    assert events == ["ip", "resolve", "global"]
+    assert response.json()["ref"] == "feature/login"
+    assert response.json()["path"] == "src"
+    with database_module.SessionLocal() as db:
+        repo = db.get(Repository, response.json()["id"])
+        assert repo is not None
+        assert repo.github_url == (
+            "https://github.com/octocat/hello-world/tree/feature%2Flogin/src"
+        )
 
 
 def test_force_analyze_reuses_repository_row_and_schedules_rebuild(client, monkeypatch):
