@@ -213,3 +213,62 @@ def test_resolve_ref_checks_at_most_four_candidates(monkeypatch):
         service.resolve_ref("owner", "repo", "feature", "a/b/c/d/e")
 
     assert checked_refs == ["feature", "feature/a", "feature/a/b", "feature/a/b/c"]
+
+
+def test_resolve_ref_continues_after_unprocessable_ref_response(monkeypatch):
+    service = GithubService()
+    responses = []
+    for status_code in (422, 200):
+        response = requests.Response()
+        response.status_code = status_code
+        response._content = b'{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}'
+        responses.append(response)
+    checked_urls = []
+
+    def fake_request_with_retry(url):
+        checked_urls.append(url)
+        return responses.pop(0)
+
+    monkeypatch.setattr(service, "_request_with_retry", fake_request_with_retry)
+
+    assert service.resolve_ref("owner", "repo", "feature", "login/src") == (
+        "feature/login",
+        "src",
+    )
+    assert len(checked_urls) == 2
+    assert checked_urls[0].endswith("/commits/feature")
+    assert checked_urls[1].endswith("/commits/feature%2Flogin")
+
+
+def test_resolve_ref_raises_not_found_after_four_unprocessable_responses(monkeypatch):
+    service = GithubService()
+    checked_urls = []
+
+    def fake_request_with_retry(url):
+        checked_urls.append(url)
+        response = requests.Response()
+        response.status_code = 422
+        response._content = b'{"message":"Invalid ref"}'
+        return response
+
+    monkeypatch.setattr(service, "_request_with_retry", fake_request_with_retry)
+
+    with pytest.raises(RepoNotFoundError):
+        service.resolve_ref("owner", "repo", "feature", "a/b/c/d/e")
+
+    assert len(checked_urls) == 4
+
+
+def test_resolve_ref_propagates_server_error(monkeypatch):
+    service = GithubService()
+
+    def fake_request_with_retry(url):
+        response = requests.Response()
+        response.status_code = 500
+        response._content = b"Internal Server Error"
+        return response
+
+    monkeypatch.setattr(service, "_request_with_retry", fake_request_with_retry)
+
+    with pytest.raises(requests.HTTPError):
+        service.resolve_ref("owner", "repo", "feature", "login/src")

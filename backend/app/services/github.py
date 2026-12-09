@@ -249,6 +249,10 @@ class GithubService:
                 self.get_commit_sha(owner, repo, candidate_ref)
             except RepoNotFoundError:
                 continue
+            except requests.HTTPError as exc:
+                if exc.response is None or exc.response.status_code not in {404, 422}:
+                    raise
+                continue
 
             remaining_path = "/".join(path_parts[consumed_parts:]) or None
             return candidate_ref, remaining_path
