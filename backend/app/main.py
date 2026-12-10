@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from redis.exceptions import RedisError
 
 from app.api.routes.files import router as files_router
 from app.api.routes.repos import (
@@ -117,6 +118,14 @@ def handle_github_access(request: Request, exc: GithubAccessError) -> JSONRespon
 @app.exception_handler(GithubRateLimitError)
 def handle_github_rate_limit(request: Request, exc: GithubRateLimitError) -> JSONResponse:
     return JSONResponse(status_code=429, content={"detail": str(exc)})
+
+
+@app.exception_handler(RedisError)
+def handle_redis_error(request: Request, exc: RedisError) -> JSONResponse:
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "Service temporarily unavailable, try again shortly"},
+    )
 
 
 @app.exception_handler(RepoParseError)

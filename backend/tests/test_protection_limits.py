@@ -12,6 +12,7 @@ from app.api.dependencies import _require_api_key
 from app.config import settings
 import app.api.routes.repos as repos_module
 import app.services.ai as ai_module
+import app.main as main_module
 from app.exceptions import AIBudgetExceededError, AIServiceError, RepoNotFoundError
 from app.schemas.repository import AnalyzeRequest
 from app.services.ai import AIService
@@ -699,6 +700,37 @@ def test_redis_rate_limit_failure_fails_open_for_repo_reads_only(monkeypatch):
     )
     assert IPRateLimiter(1, 60, redis_client=unavailable_redis).allow(
         "192.0.2.1", fail_open=True
+    )
+
+
+def test_redis_lock_failure_returns_service_unavailable_for_analyze(monkeypatch):
+    async def fail_lock_acquire(key):
+        raise RedisError("Redis unavailable")
+
+    async def skip_pending_recovery():
+        return None
+
+    monkeypatch.setattr(
+        repos_module, "repo_lock_manager", SimpleNamespace(acquire=fail_lock_acquire)
+    )
+    monkeypatch.setattr(repos_module.repo_rate_limiter, "allow", lambda ip: True)
+    monkeypatch.setattr(main_module, "initialize_repo_analysis_concurrency_gate", lambda: None)
+    monkeypatch.setattr(main_module, "resume_pending_repo_analyses", skip_pending_recovery)
+    monkeypatch.setitem(
+        main_module.app.dependency_overrides,
+        repos_module._require_api_key,
+        lambda: None,
+    )
+
+    with TestClient(main_module.app, raise_server_exceptions=False) as client:
+        response = client.post(
+            "/repos/analyze",
+            json={"github_url": "https://github.com/octocat/hello-world"},
+        )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == (
+        "Service temporarily unavailable, try again shortly"
     )
 
 
