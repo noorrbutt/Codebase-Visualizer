@@ -83,6 +83,12 @@ def client(tmp_path, monkeypatch):
         ),
     )
     monkeypatch.setattr(
+        repos_module.repo_analysis_ip_hour_limiter, "_redis_client", fake_redis
+    )
+    monkeypatch.setattr(
+        repos_module.repo_analysis_force_ip_hour_limiter, "_redis_client", fake_redis
+    )
+    monkeypatch.setattr(
         repos_module,
         "repo_lock_manager",
         RedisMutex(
@@ -544,7 +550,12 @@ def test_slashed_branch_cache_hit_checks_resolved_key(client, monkeypatch):
     resolve_ref = Mock(return_value=("feature/login", "src"))
     monkeypatch.setattr(repos_module.github_service, "resolve_ref", resolve_ref)
     monkeypatch.setattr(repos_module.repo_rate_limiter, "allow", lambda ip: True)
-    monkeypatch.setattr(repos_module, "_allow_repo_analysis_ip", lambda limiter, ip: True)
+    monkeypatch.setattr(
+        repos_module.repo_analysis_ip_hour_limiter, "peek", lambda ip: True
+    )
+    monkeypatch.setattr(
+        repos_module.repo_analysis_ip_hour_limiter, "allow", lambda ip: True
+    )
     monkeypatch.setattr(
         repos_module.repo_global_analysis_rate_limiter,
         "allow",
@@ -576,11 +587,11 @@ def test_slashed_branch_resolution_follows_ip_limit_before_global_limit(
     events = []
     monkeypatch.setattr(repos_module.repo_rate_limiter, "allow", lambda ip: True)
 
-    def allow_ip(limiter, client_ip):
+    def allow_ip(client_ip):
         events.append("increment")
         return True
 
-    def peek_ip(limiter, client_ip):
+    def peek_ip(client_ip):
         events.append("peek")
         return True
 
@@ -598,8 +609,8 @@ def test_slashed_branch_resolution_follows_ip_limit_before_global_limit(
         events.append("global")
         return True
 
-    monkeypatch.setattr(repos_module, "_allow_repo_analysis_ip", allow_ip)
-    monkeypatch.setattr(repos_module, "_peek_repo_analysis_ip", peek_ip)
+    monkeypatch.setattr(repos_module.repo_analysis_ip_hour_limiter, "allow", allow_ip)
+    monkeypatch.setattr(repos_module.repo_analysis_ip_hour_limiter, "peek", peek_ip)
     monkeypatch.setattr(repos_module.github_service, "resolve_ref", resolve_ref)
     monkeypatch.setattr(repos_module.repo_global_analysis_rate_limiter, "allow", allow_global)
     monkeypatch.setattr(
@@ -1277,7 +1288,12 @@ def test_analyze_rejects_when_concurrency_cap_is_exhausted(client, monkeypatch):
 
 def test_analyze_returns_forbidden_when_github_denies_access(client, monkeypatch):
     monkeypatch.setattr(repos_module.repo_rate_limiter, "allow", lambda ip: True)
-    monkeypatch.setattr(repos_module, "_allow_repo_analysis_ip", lambda limiter, ip: True)
+    monkeypatch.setattr(
+        repos_module.repo_analysis_ip_hour_limiter, "peek", lambda ip: True
+    )
+    monkeypatch.setattr(
+        repos_module.repo_analysis_ip_hour_limiter, "allow", lambda ip: True
+    )
     monkeypatch.setattr(repos_module.repo_global_analysis_rate_limiter, "allow", lambda ip: True)
 
     def deny_access(owner, repo):

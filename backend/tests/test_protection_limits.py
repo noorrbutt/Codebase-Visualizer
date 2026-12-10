@@ -761,6 +761,12 @@ def _prepare_global_analysis_limit(monkeypatch, fake_redis, cached_repo=None):
         ),
     )
     monkeypatch.setattr(
+        repos_module.repo_analysis_ip_hour_limiter, "_redis_client", fake_redis
+    )
+    monkeypatch.setattr(
+        repos_module.repo_analysis_force_ip_hour_limiter, "_redis_client", fake_redis
+    )
+    monkeypatch.setattr(
         repos_module,
         "_get_fresh_repo_analysis",
         lambda *args: cached_repo,
@@ -837,16 +843,13 @@ def test_per_ip_hourly_analysis_limit_does_not_consume_global_quota(
             key_prefix="repo_analysis_global_test",
         ),
     )
-    monkeypatch.setattr(
-        repos_module,
-        "repo_analysis_ip_hour_limiter",
-        IPRateLimiter(
-            max_requests=1,
-            window_seconds=3600,
-            redis_client=fake_redis,
-            key_prefix="repo_analysis_ip_hour_test",
-        ),
+    ip_limiter = IPRateLimiter(
+        max_requests=1,
+        window_seconds=3600,
+        key_prefix="repo_analysis_ip_hour_test",
     )
+    monkeypatch.setattr(ip_limiter, "_redis_client", fake_redis)
+    monkeypatch.setattr(repos_module, "repo_analysis_ip_hour_limiter", ip_limiter)
 
     assert _analyze_request("192.0.2.1").status == "parsing"
 
@@ -865,9 +868,9 @@ def test_unknown_repository_does_not_consume_per_ip_hourly_quota(
     ip_limiter = IPRateLimiter(
         max_requests=2,
         window_seconds=3600,
-        redis_client=fake_redis,
         key_prefix="repo_analysis_ip_hour_unknown_test",
     )
+    monkeypatch.setattr(ip_limiter, "_redis_client", fake_redis)
     monkeypatch.setattr(repos_module, "repo_analysis_ip_hour_limiter", ip_limiter)
 
     def missing_repo(*args, **kwargs):
@@ -891,9 +894,9 @@ def test_successful_metadata_lookup_consumes_per_ip_hourly_quota(
     ip_limiter = IPRateLimiter(
         max_requests=2,
         window_seconds=3600,
-        redis_client=fake_redis,
         key_prefix="repo_analysis_ip_hour_success_test",
     )
+    monkeypatch.setattr(ip_limiter, "_redis_client", fake_redis)
     monkeypatch.setattr(repos_module, "repo_analysis_ip_hour_limiter", ip_limiter)
 
     assert _analyze_request("192.0.2.1").status == "parsing"
@@ -916,15 +919,14 @@ def test_force_analysis_hourly_limit_is_per_ip(monkeypatch, fake_redis):
             key_prefix="repo_analysis_global_test",
         ),
     )
+    force_ip_limiter = IPRateLimiter(
+        max_requests=1,
+        window_seconds=3600,
+        key_prefix="repo_analysis_force_ip_hour_test",
+    )
+    monkeypatch.setattr(force_ip_limiter, "_redis_client", fake_redis)
     monkeypatch.setattr(
-        repos_module,
-        "repo_analysis_force_ip_hour_limiter",
-        IPRateLimiter(
-            max_requests=1,
-            window_seconds=3600,
-            redis_client=fake_redis,
-            key_prefix="repo_analysis_force_ip_hour_test",
-        ),
+        repos_module, "repo_analysis_force_ip_hour_limiter", force_ip_limiter
     )
 
     assert _analyze_request("192.0.2.1", force=True).status == "parsing"
