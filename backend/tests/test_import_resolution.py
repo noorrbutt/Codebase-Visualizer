@@ -175,6 +175,28 @@ def test_python_single_segment_import_does_not_match_unrelated_nested_module():
     assert _build_edges(parsed) == []
 
 
+def test_python_single_segment_import_resolves_sibling_module():
+    parsed = {
+        "scripts/run.py": ["utils"],
+        "scripts/utils.py": [],
+    }
+
+    edges = _build_edges(parsed)
+
+    assert [(edge.source, edge.target) for edge in edges] == [
+        ("scripts/run.py", "scripts/utils.py")
+    ]
+
+
+def test_python_single_segment_import_does_not_match_other_directory_module():
+    parsed = {
+        "other/main.py": ["config"],
+        "app/config.py": [],
+    }
+
+    assert _build_edges(parsed) == []
+
+
 @pytest.mark.parametrize(
     ("target", "expected_target"),
     [

@@ -251,10 +251,17 @@ def _resolve_python_relative_import(
 
 
 def _resolve_python_absolute_import(
-    import_path: str, module_map: dict[str, str]
+    import_path: str,
+    module_map: dict[str, str],
+    importer_dir: PurePosixPath | None = None,
 ) -> str | None:
     if len(import_path.split(".")) == 1:
-        for key in (import_path, f"src.{import_path}"):
+        candidate_keys = [import_path, f"src.{import_path}"]
+        if importer_dir is not None:
+            importer_module = ".".join(importer_dir.parts)
+            if importer_module:
+                candidate_keys.append(f"{importer_module}.{import_path}")
+        for key in candidate_keys:
             path = module_map.get(key)
             if path and path.endswith(".py"):
                 return path
@@ -514,7 +521,9 @@ def _build_edges(
                     )
                 else:
                     target_path = _resolve_python_absolute_import(
-                        _normalize_import(raw_import), python_module_map
+                        _normalize_import(raw_import),
+                        python_module_map,
+                        PurePosixPath(source).parent,
                     )
                 if target_path and target_path != source:
                     edge_keys.add((source, target_path))
@@ -1403,6 +1412,7 @@ async def analyze_repo(
                 headers={"Retry-After": "3600"},
             )
 
+        if path is not None and ref is not None:
             ref, path = await asyncio.to_thread(
                 github_service.resolve_ref, owner, repo_name, ref, path
             )
