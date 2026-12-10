@@ -62,6 +62,28 @@ class IPRateLimiter:
     def _get_redis_client(self) -> Redis:
         return self._redis_client or get_redis_client()
 
+    def peek(self, ip_address: str, fail_open: bool = False) -> bool:
+        """Check remaining capacity without incrementing the fixed-window counter."""
+        now = time.time()
+        window_id = int(now // self.window_seconds)
+        try:
+            redis_client = self._get_redis_client()
+            key = f"rate_limit:{self.key_prefix}:{ip_address}:{window_id}"
+            count = redis_client.get(key)
+            current_count = int(count) if count is not None else 0
+        except RedisError as exc:
+            logger.warning(
+                "Rate limiter Redis unavailable for {}: {}", self.key_prefix, exc
+            )
+            if fail_open or self.fail_open_on_redis_error:
+                return True
+            raise HTTPException(
+                status_code=503,
+                detail="Rate limiter unavailable, try again shortly",
+            ) from exc
+
+        return current_count < self.max_requests
+
     def allow(self, ip_address: str, fail_open: bool = False) -> bool:
         """Fixed-window counter: O(1) redis ops per call.
 

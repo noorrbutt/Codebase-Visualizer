@@ -12,7 +12,7 @@ from app.api.dependencies import _require_api_key
 from app.config import settings
 import app.api.routes.repos as repos_module
 import app.services.ai as ai_module
-from app.exceptions import AIBudgetExceededError, AIServiceError
+from app.exceptions import AIBudgetExceededError, AIServiceError, RepoNotFoundError
 from app.schemas.repository import AnalyzeRequest
 from app.services.ai import AIService
 from app.services.github import GithubService
@@ -145,6 +145,25 @@ def test_rate_limiter_allows_exact_limit_and_rejects_next(monkeypatch):
     assert limiter.allow("203.0.113.1") is True
     assert limiter.allow("203.0.113.1") is True
     assert limiter.allow("203.0.113.1") is False
+
+
+def test_rate_limiter_peek_reports_capacity_without_incrementing(monkeypatch):
+    fake_redis = FakeRedis()
+    monkeypatch.setattr("app.services.rate_limit.time.time", lambda: 1000)
+    limiter = IPRateLimiter(
+        max_requests=2,
+        window_seconds=60,
+        redis_client=fake_redis,
+        key_prefix="peek_test",
+    )
+
+    assert limiter.peek("203.0.113.1") is True
+    assert fake_redis.values == {}
+    assert limiter.allow("203.0.113.1") is True
+    assert limiter.peek("203.0.113.1") is True
+    assert limiter.allow("203.0.113.1") is True
+    assert limiter.peek("203.0.113.1") is False
+    assert len(fake_redis.values) == 1
 
 
 def test_rate_limiter_prefixes_isolate_independent_limits(monkeypatch):
@@ -805,6 +824,52 @@ def test_per_ip_hourly_analysis_limit_does_not_consume_global_quota(
     assert exc_info.value.status_code == 429
     assert exc_info.value.headers["Retry-After"] == "3600"
     assert _analyze_request("192.0.2.2").status == "parsing"
+
+
+def test_unknown_repository_does_not_consume_per_ip_hourly_quota(
+    monkeypatch, fake_redis
+):
+    _prepare_global_analysis_limit(monkeypatch, fake_redis)
+    ip_limiter = IPRateLimiter(
+        max_requests=2,
+        window_seconds=3600,
+        redis_client=fake_redis,
+        key_prefix="repo_analysis_ip_hour_unknown_test",
+    )
+    monkeypatch.setattr(repos_module, "repo_analysis_ip_hour_limiter", ip_limiter)
+
+    def missing_repo(*args, **kwargs):
+        raise RepoNotFoundError("https://github.com/octocat/unknown")
+
+    monkeypatch.setattr(repos_module.github_service, "get_repo_metadata", missing_repo)
+
+    with pytest.raises(RepoNotFoundError):
+        _analyze_request("192.0.2.1")
+
+    assert not any(
+        key.startswith("rate_limit:repo_analysis_ip_hour_unknown_test:")
+        for key in fake_redis.values
+    )
+
+
+def test_successful_metadata_lookup_consumes_per_ip_hourly_quota(
+    monkeypatch, fake_redis
+):
+    _prepare_global_analysis_limit(monkeypatch, fake_redis)
+    ip_limiter = IPRateLimiter(
+        max_requests=2,
+        window_seconds=3600,
+        redis_client=fake_redis,
+        key_prefix="repo_analysis_ip_hour_success_test",
+    )
+    monkeypatch.setattr(repos_module, "repo_analysis_ip_hour_limiter", ip_limiter)
+
+    assert _analyze_request("192.0.2.1").status == "parsing"
+    assert sum(
+        value
+        for key, value in fake_redis.values.items()
+        if key.startswith("rate_limit:repo_analysis_ip_hour_success_test:")
+    ) == 1
 
 
 def test_force_analysis_hourly_limit_is_per_ip(monkeypatch, fake_redis):

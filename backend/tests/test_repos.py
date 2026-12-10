@@ -577,7 +577,11 @@ def test_slashed_branch_resolution_follows_ip_limit_before_global_limit(
     monkeypatch.setattr(repos_module.repo_rate_limiter, "allow", lambda ip: True)
 
     def allow_ip(limiter, client_ip):
-        events.append("ip")
+        events.append("increment")
+        return True
+
+    def peek_ip(limiter, client_ip):
+        events.append("peek")
         return True
 
     def resolve_ref(owner, repo, ref, path):
@@ -595,6 +599,7 @@ def test_slashed_branch_resolution_follows_ip_limit_before_global_limit(
         return True
 
     monkeypatch.setattr(repos_module, "_allow_repo_analysis_ip", allow_ip)
+    monkeypatch.setattr(repos_module, "_peek_repo_analysis_ip", peek_ip)
     monkeypatch.setattr(repos_module.github_service, "resolve_ref", resolve_ref)
     monkeypatch.setattr(repos_module.repo_global_analysis_rate_limiter, "allow", allow_global)
     monkeypatch.setattr(
@@ -615,7 +620,7 @@ def test_slashed_branch_resolution_follows_ip_limit_before_global_limit(
     )
 
     assert response.status_code == 200
-    assert events == ["ip", "resolve", "global"]
+    assert events == ["peek", "resolve", "global", "increment"]
     assert response.json()["ref"] == "feature/login"
     assert response.json()["path"] == "src"
     with database_module.SessionLocal() as db:
