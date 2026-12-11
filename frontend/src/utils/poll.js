@@ -4,7 +4,10 @@ const POLL_INTERVAL_MS = 3000;
 const MAX_POLL_DURATION_MS = 270_000;
 const MAX_CONSECUTIVE_FAILURES = 5;
 
-export function pollRepoStatus(id, { onStatus, onReady, onError, onProgress }) {
+export function pollRepoStatus(
+  id,
+  { onStatus, onReady, onError, onProgress, waitForRefresh = false },
+) {
   let stopped = false;
   let inFlight = false;
   let consecutiveFailures = 0;
@@ -36,6 +39,7 @@ export function pollRepoStatus(id, { onStatus, onReady, onError, onProgress }) {
       onStatus(result.status, result.stage);
       onProgress?.(result.progress_done, result.progress_total);
       if (result.status === "ready") {
+        if (waitForRefresh && result.refresh_status === "parsing") return;
         stop();
         await onReady();
       } else if (result.status === "failed") {

@@ -471,7 +471,32 @@ export default function App() {
       const result = await response.json();
       if (!isCurrent()) return;
       if (result.status === "ready") {
-        await refreshRepo(result.id);
+        if (result.refresh_status === "parsing") {
+          setData((current) => current?.id === result.id
+            ? {
+              ...current,
+              refresh_status: result.refresh_status,
+              refresh_error: result.refresh_error,
+            }
+            : current);
+          pollRef.current = pollRepoStatus(result.id, {
+            onStatus: () => {},
+            onReady: () => {
+              pollRef.current = null;
+              return refreshRepo(result.id);
+            },
+            onError: (message) => {
+              pollRef.current = null;
+              if (isCurrent()) {
+                setReanalyzing(false);
+                setReanalysisError(message);
+              }
+            },
+            waitForRefresh: true,
+          });
+        } else {
+          await refreshRepo(result.id);
+        }
         return;
       }
 

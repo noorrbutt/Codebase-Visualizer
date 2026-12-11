@@ -233,6 +233,16 @@ function formatRelativeTime(value) {
     .format(-Math.floor(elapsedSeconds / secondsPerUnit), unit);
 }
 
+function formatUpdatedAt(value) {
+  if (!value) return "the last successful analysis";
+  const timestamp = new Date(value).getTime();
+  if (!Number.isFinite(timestamp)) return "the last successful analysis";
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(timestamp);
+}
+
 export default function DashboardPage({
   data,
   onReset,
@@ -254,6 +264,7 @@ export default function DashboardPage({
   const [copyLinkMessage, setCopyLinkMessage] = useState("");
   const [exportToast, setExportToast] = useState("");
   const [exportToastError, setExportToastError] = useState(false);
+  const [dismissedRefreshFailure, setDismissedRefreshFailure] = useState(null);
   const exportToastTimeout = useRef(null);
   const [graphSimulation, setGraphSimulation] = useState(() => ({
     repoId: data.id,
@@ -531,6 +542,60 @@ export default function DashboardPage({
           }}
         >
           {reanalysisError}
+        </div>
+      )}
+      {data.refresh_status === "parsing" && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            padding: "8px 1.25rem",
+            borderBottom: "1px solid var(--border)",
+            background: "var(--warning-bg)",
+            color: "var(--warning-fg)",
+            fontFamily: "'DM Sans', sans-serif",
+            fontSize: 12,
+            flexShrink: 0,
+          }}
+        >
+          Refreshing…
+        </div>
+      )}
+      {data.refresh_status === "failed" && dismissedRefreshFailure !== data && (
+        <div
+          role="alert"
+          style={{
+            padding: "8px 1.25rem",
+            borderBottom: "1px solid var(--border)",
+            background: "var(--danger-bg)",
+            color: "var(--status-error)",
+            fontFamily: "'DM Sans', sans-serif",
+            fontSize: 12,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            flexShrink: 0,
+          }}
+        >
+          <span>
+            Refresh failed, showing data from {formatUpdatedAt(data.updated_at)}
+          </span>
+          <button
+            type="button"
+            aria-label="Dismiss refresh failure"
+            onClick={() => setDismissedRefreshFailure(data)}
+            style={{
+              border: 0,
+              background: "transparent",
+              color: "inherit",
+              cursor: "pointer",
+              font: "inherit",
+              padding: "2px 4px",
+            }}
+          >
+            Dismiss
+          </button>
         </div>
       )}
 

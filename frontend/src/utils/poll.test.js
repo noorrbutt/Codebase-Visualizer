@@ -53,6 +53,40 @@ describe("pollRepoStatus", () => {
     stop();
   });
 
+  it("keeps polling a ready repository until its refresh finishes", async () => {
+    vi.useFakeTimers();
+    apiFetch
+      .mockResolvedValueOnce(response({
+        status: "ready",
+        refresh_status: "parsing",
+      }))
+      .mockResolvedValueOnce(response({
+        status: "ready",
+        refresh_status: "failed",
+        refresh_error: "Refresh failed",
+      }));
+    const onReady = vi.fn();
+    const onError = vi.fn();
+
+    pollRepoStatus(17, {
+      onStatus: vi.fn(),
+      onReady,
+      onError,
+      waitForRefresh: true,
+    });
+
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(apiFetch).toHaveBeenCalledTimes(1);
+    expect(onReady).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(3000);
+    await vi.advanceTimersByTimeAsync(3000);
+
+    expect(apiFetch).toHaveBeenCalledTimes(2);
+    expect(onReady).toHaveBeenCalledOnce();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
   it("stops and reports an error after five consecutive request failures", async () => {
     vi.useFakeTimers();
     apiFetch.mockRejectedValue(new Error("network error"));
