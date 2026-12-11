@@ -57,6 +57,8 @@ class AnalyzeResponse(BaseModel):
     commit_sha: str | None = None
     updated_at: datetime | None = None
     status: str
+    refresh_status: str | None = None
+    refresh_error: str | None = None
     summary: str | None
     total_files: int
     nodes: list[FileNodeOut]

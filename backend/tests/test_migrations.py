@@ -61,11 +61,13 @@ def test_repository_skipped_files_migration_upgrades_sqlite(tmp_path, monkeypatc
                     text("SELECT file_path, language FROM file_node")
                 ).all()
             )
-        assert revision == "20261130_add_repo_progress"
+        assert revision == "20261211_add_repo_refresh_status"
         assert isinstance(columns["progress_done"]["type"], Integer)
         assert columns["progress_done"]["nullable"] is True
         assert isinstance(columns["progress_total"]["type"], Integer)
         assert columns["progress_total"]["nullable"] is True
+        assert columns["refresh_status"]["nullable"] is True
+        assert columns["refresh_error"]["nullable"] is True
         assert languages == {
             "src/app.ts": "typescript",
             "src/view.tsx": "typescript",
@@ -83,6 +85,6 @@ def test_repository_skipped_files_migration_upgrades_sqlite(tmp_path, monkeypatc
             rebuilt_revision = connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
-        assert rebuilt_revision == "20261130_add_repo_progress"
+        assert rebuilt_revision == "20261211_add_repo_refresh_status"
     finally:
         engine.dispose()

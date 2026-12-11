@@ -593,6 +593,8 @@ def _update_repo_analysis_state(
         if status == "ready":
             repo.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
             repo.error_message = None
+            repo.refresh_status = None
+            repo.refresh_error = None
             repo.stage = None
         if clear_lock:
             _clear_repo_lock(repo)
@@ -666,9 +668,20 @@ def _mark_repo_analysis_failed(
         repo = db.get(Repository, repo_id)
         if repo is None:
             return
-        repo.status = "failed"
+        has_snapshot = (
+            repo.status == "ready"
+            and db.query(FileNode.id).filter(FileNode.repo_id == repo_id).first()
+            is not None
+        )
+        if has_snapshot:
+            repo.refresh_status = "failed"
+            repo.refresh_error = error_message
+        else:
+            repo.status = "failed"
+            repo.refresh_status = None
+            repo.refresh_error = None
+            repo.error_message = error_message
         repo.stage = None
-        repo.error_message = error_message
         if clear_lock:
             _clear_repo_lock(repo)
         db.commit()
@@ -889,7 +902,8 @@ def _persist_repo_analysis_files(
         repo.discovered_files = discovered_files
         repo.skipped_files = skipped_files
         repo.truncated = truncated
-        repo.status = "parsing"
+        if repo.status != "ready":
+            repo.status = "parsing"
         db.commit()
         return True
     except Exception:
@@ -900,7 +914,11 @@ def _persist_repo_analysis_files(
 
 
 def _create_repo_analysis_record(
-    repo_key: str, owner: str, repo_name: str, branch: str
+    repo_key: str,
+    owner: str,
+    repo_name: str,
+    branch: str,
+    response_state: dict[str, str | None] | None = None,
 ) -> int:
     db = SessionLocal()
     try:
@@ -921,8 +939,12 @@ def _create_repo_analysis_record(
             repo.repo_name = repo_name
             repo.owner = owner
             repo.default_branch = branch
-            repo.commit_sha = None
-            repo.status = "parsing"
+            was_ready = repo.status == "ready"
+            if not was_ready:
+                repo.commit_sha = None
+                repo.status = "parsing"
+            repo.refresh_status = "parsing" if was_ready else None
+            repo.refresh_error = None
             repo.stage = None
             repo.error_message = None
             repo.skipped_files = None
@@ -937,6 +959,8 @@ def _create_repo_analysis_record(
                 commit_sha=None,
                 total_files=0,
                 status="parsing",
+                refresh_status=None,
+                refresh_error=None,
                 stage=None,
                 error_message=None,
             )
@@ -952,6 +976,12 @@ def _create_repo_analysis_record(
 
         _claim_repo_lock(repo)
         db.commit()
+        if response_state is not None:
+            response_state.update(
+                status=repo.status,
+                refresh_status=repo.refresh_status,
+                refresh_error=repo.refresh_error,
+            )
         return repo.id
     except HTTPException:
         db.rollback()
@@ -998,6 +1028,8 @@ def _get_fresh_repo_analysis(repo_key: str, force: bool) -> dict | None:
             "path": path,
             "commit_sha": repo.commit_sha,
             "updated_at": repo.updated_at or repo.created_at,
+            "refresh_status": repo.refresh_status,
+            "refresh_error": repo.refresh_error,
             "summary": repo.summary,
             "total_files": repo.total_files,
             "discovered_files": repo.discovered_files,
@@ -1462,8 +1494,14 @@ async def analyze_repo(
                 detail="Too many repository analyses are currently running",
             )
 
+        response_state: dict[str, str | None] = {}
         repo_id = await asyncio.to_thread(
-            _create_repo_analysis_record, repo_key, owner, repo_name, branch
+            _create_repo_analysis_record,
+            repo_key,
+            owner,
+            repo_name,
+            branch,
+            response_state,
         )
 
         try:
@@ -1498,7 +1536,9 @@ async def analyze_repo(
             default_branch=branch,
             ref=ref,
             path=path,
-            status="parsing",
+            status=response_state.get("status") or "parsing",
+            refresh_status=response_state.get("refresh_status"),
+            refresh_error=response_state.get("refresh_error"),
             summary=None,
             total_files=0,
             discovered_files=None,
@@ -1529,6 +1569,8 @@ def get_repo_status(
         raise HTTPException(status_code=404, detail="Repository not found")
     return {
         "status": repo.status,
+        "refresh_status": repo.refresh_status,
+        "refresh_error": repo.refresh_error,
         "error": repo.error_message,
         "stage": repo.stage,
         "progress_done": repo.progress_done,
@@ -1601,6 +1643,8 @@ def get_repo_by_name(owner: str, repo: str, db: Session = Depends(get_db)) -> An
         commit_sha=record.commit_sha,
         updated_at=record.updated_at,
         status=record.status,
+        refresh_status=record.refresh_status,
+        refresh_error=record.refresh_error,
         summary=record.summary,
         total_files=record.total_files,
         discovered_files=record.discovered_files,
@@ -1640,6 +1684,8 @@ def get_repo(repo_id: int, db: Session = Depends(get_db)) -> AnalyzeResponse:
         commit_sha=repo.commit_sha,
         updated_at=repo.updated_at,
         status=repo.status,
+        refresh_status=repo.refresh_status,
+        refresh_error=repo.refresh_error,
         summary=repo.summary,
         total_files=repo.total_files,
         discovered_files=repo.discovered_files,

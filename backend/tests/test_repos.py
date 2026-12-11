@@ -152,11 +152,106 @@ def test_repo_status_includes_error_message(client):
     assert response.status_code == 200
     assert response.json() == {
         "status": "failed",
+        "refresh_status": None,
+        "refresh_error": None,
         "error": "Repository not found: https://github.com/octocat/hello-world",
         "stage": None,
         "progress_done": None,
         "progress_total": None,
     }
+
+
+def test_failed_refresh_keeps_ready_repository_snapshot(client):
+    with database_module.SessionLocal() as db:
+        repo = Repository(
+            owner="octocat",
+            repo_name="hello-world",
+            github_url="https://github.com/octocat/hello-world",
+            default_branch="main",
+            commit_sha="previous-commit",
+            status="ready",
+        )
+        db.add(repo)
+        db.flush()
+        db.add(
+            FileNode(
+                repo_id=repo.id,
+                file_path="src/app.py",
+                language="python",
+                line_count=1,
+                import_count=0,
+            )
+        )
+        db.commit()
+        repo_id = repo.id
+
+    repos_module._create_repo_analysis_record(
+        "https://github.com/octocat/hello-world",
+        "octocat",
+        "hello-world",
+        "main",
+    )
+
+    with database_module.SessionLocal() as db:
+        repo = db.get(Repository, repo_id)
+        assert repo is not None
+        assert repo.status == "ready"
+        assert repo.refresh_status == "parsing"
+        assert repo.commit_sha == "previous-commit"
+
+    repos_module._persist_repo_analysis_files(
+        repo_id,
+        [
+            FileNode(
+                file_path="src/refreshed.py",
+                language="python",
+                line_count=2,
+                import_count=0,
+            )
+        ],
+        [],
+    )
+
+    repos_module._mark_repo_analysis_failed(repo_id, "Refresh failed")
+
+    status_response = client.get(
+        f"/repos/{repo_id}/status", headers={"X-API-Key": "test-api-key"}
+    )
+    detail_response = client.get(
+        f"/repos/{repo_id}", headers={"X-API-Key": "test-api-key"}
+    )
+
+    assert status_response.status_code == 200
+    assert status_response.json()["status"] == "ready"
+    assert status_response.json()["refresh_status"] == "failed"
+    assert status_response.json()["refresh_error"] == "Refresh failed"
+    assert detail_response.status_code == 200
+    assert detail_response.json()["status"] == "ready"
+    assert detail_response.json()["refresh_status"] == "failed"
+    assert detail_response.json()["refresh_error"] == "Refresh failed"
+    assert detail_response.json()["commit_sha"] == "previous-commit"
+    assert [node["path"] for node in detail_response.json()["nodes"]] == [
+        "src/refreshed.py"
+    ]
+
+
+def test_first_analysis_failure_keeps_failed_status(client):
+    repo_id = repos_module._create_repo_analysis_record(
+        "https://github.com/octocat/first-analysis",
+        "octocat",
+        "first-analysis",
+        "main",
+    )
+
+    repos_module._mark_repo_analysis_failed(repo_id, "Analysis failed")
+
+    with database_module.SessionLocal() as db:
+        repo = db.get(Repository, repo_id)
+        assert repo is not None
+        assert repo.status == "failed"
+        assert repo.refresh_status is None
+        assert repo.refresh_error is None
+        assert repo.error_message == "Analysis failed"
 
 
 def test_repo_read_limit_does_not_limit_health(client, monkeypatch):
@@ -307,6 +402,8 @@ def test_analyze_status_and_detail_flow(client, monkeypatch):
     assert status_response.status_code == 200
     assert status_response.json() == {
         "status": "ready",
+        "refresh_status": None,
+        "refresh_error": None,
         "error": None,
         "stage": None,
         "progress_done": None,
@@ -689,7 +786,8 @@ def test_force_analyze_reuses_repository_row_and_schedules_rebuild(client, monke
 
     assert response.status_code == 200
     assert response.json()["id"] == repo_id
-    assert response.json()["status"] == "parsing"
+    assert response.json()["status"] == "ready"
+    assert response.json()["refresh_status"] == "parsing"
     assert metadata_calls == [("octocat", "hello-world")]
     assert scheduled == [repo_id]
 
@@ -697,7 +795,8 @@ def test_force_analyze_reuses_repository_row_and_schedules_rebuild(client, monke
         repos = db.query(Repository).all()
         assert len(repos) == 1
         assert repos[0].id == repo_id
-        assert repos[0].status == "parsing"
+        assert repos[0].status == "ready"
+        assert repos[0].refresh_status == "parsing"
         assert repos[0].error_message is None
 
 
@@ -1715,6 +1814,8 @@ def test_update_repo_analysis_state_preserves_summary_when_none_is_passed(client
             default_branch="main",
             status="parsing",
             summary="previous summary",
+            refresh_status="failed",
+            refresh_error="previous refresh failed",
         )
         db.add(repo)
         db.commit()
@@ -1727,6 +1828,8 @@ def test_update_repo_analysis_state_preserves_summary_when_none_is_passed(client
         assert repo is not None
         assert repo.status == "ready"
         assert repo.summary == "previous summary"
+        assert repo.refresh_status is None
+        assert repo.refresh_error is None
 
 
 @pytest.mark.parametrize(

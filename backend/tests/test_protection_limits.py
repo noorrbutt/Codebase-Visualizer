@@ -653,6 +653,8 @@ def test_redis_rate_limit_failure_fails_open_for_repo_reads_only(monkeypatch):
         commit_sha=None,
         updated_at=None,
         status="ready",
+        refresh_status=None,
+        refresh_error=None,
         summary="cached",
         total_files=0,
         discovered_files=0,

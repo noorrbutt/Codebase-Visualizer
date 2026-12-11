@@ -28,7 +28,7 @@ function StatCard({ label, value, sub, icon, tint }) {
           width: 44,
           height: 44,
           borderRadius: 10,
-          background: tint.bg,
+          background: tint.bg, 
           color: tint.fg,
           display: "flex",
           alignItems: "center",
