@@ -1,5 +1,40 @@
 import { describe, expect, it } from "vitest";
-import { errorMessage, normalizeRepoInput } from "./repoInput";
+import {
+  errorMessage,
+  getTopDirectoriesByFileCount,
+  normalizeRepoInput,
+} from "./repoInput";
+
+describe("getTopDirectoriesByFileCount", () => {
+  it("ranks directories by descendant file count and returns at most five", () => {
+    const nodes = [
+      "src/index.js",
+      "src/components/Button.jsx",
+      "src/components/Card.jsx",
+      "src/utils/a.js",
+      "src/utils/nested/x.js",
+      "public/logo.svg",
+      "docs/readme.md",
+    ].map((path) => ({ path }));
+
+    expect(getTopDirectoriesByFileCount(nodes)).toEqual([
+      { path: "src", count: 5 },
+      { path: "src/components", count: 2 },
+      { path: "src/utils", count: 2 },
+      { path: "docs", count: 1 },
+      { path: "public", count: 1 },
+    ]);
+  });
+
+  it("ignores duplicate and invalid file paths", () => {
+    expect(getTopDirectoriesByFileCount([
+      { path: "src/app.js" },
+      { path: "src/app.js" },
+      { path: "" },
+      {},
+    ])).toEqual([{ path: "src", count: 1 }]);
+  });
+});
 
 describe("normalizeRepoInput", () => {
   it.each([

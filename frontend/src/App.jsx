@@ -880,6 +880,7 @@ export default function App() {
           onReset={reset}
           aiEnabled={aiEnabled}
           onReanalyze={reanalyze}
+          onAnalyzeFolder={analyze}
           reanalyzing={reanalyzing}
           reanalysisError={reanalysisError}
         />

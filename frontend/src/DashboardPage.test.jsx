@@ -115,4 +115,30 @@ describe("DashboardPage refresh state", () => {
     expect(screen.queryByText("from 1 of 1 files")).toBeNull();
     expect(screen.getByText("Orphans (2)").getAttribute("title")).toBeNull();
   });
+
+  it("starts analysis for the selected top folder", async () => {
+    const user = userEvent.setup();
+    const onAnalyzeFolder = vi.fn();
+    render(
+      <DashboardPage
+        data={makeData({
+          ref: "feature/login",
+          total_files: 2,
+          discovered_files: 5,
+          nodes: [
+            { id: 1, path: "src/components/Button.jsx", line_count: 1 },
+            { id: 2, path: "src/components/Card.jsx", line_count: 1 },
+            { id: 3, path: "src/index.js", line_count: 1 },
+          ],
+        })}
+        onAnalyzeFolder={onAnalyzeFolder}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "src/components (2)" }));
+
+    expect(onAnalyzeFolder).toHaveBeenCalledWith(
+      "https://github.com/octocat/demo/tree/feature%2Flogin/src/components",
+    );
+  });
 });

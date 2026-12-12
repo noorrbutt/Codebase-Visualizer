@@ -1,3 +1,25 @@
+export function getTopDirectoriesByFileCount(nodes) {
+  const filePaths = new Set(
+    nodes
+      .map((node) => node.path)
+      .filter((path) => typeof path === "string" && path.length > 0),
+  );
+  const directoryCounts = new Map();
+
+  for (const filePath of filePaths) {
+    const segments = filePath.split("/").filter(Boolean);
+    for (let index = 1; index < segments.length; index += 1) {
+      const directory = segments.slice(0, index).join("/");
+      directoryCounts.set(directory, (directoryCounts.get(directory) || 0) + 1);
+    }
+  }
+
+  return [...directoryCounts]
+    .map(([path, count]) => ({ path, count }))
+    .sort((left, right) => right.count - left.count || left.path.localeCompare(right.path))
+    .slice(0, 5);
+}
+
 export function normalizeRepoInput(input) {
   const value = input.trim();
   if (!value) {

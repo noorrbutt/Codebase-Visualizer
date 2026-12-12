@@ -8,6 +8,7 @@ import GraphView from "./components/graph/GraphView";
 import FileListPanel from "./components/panels/FileListPanel";
 import NodeDetail from "./components/panels/NodeDetail";
 import { copyMermaidGraph, exportGraphJson, exportGraphPng } from "./utils/export";
+import { getTopDirectoriesByFileCount } from "./utils/repoInput";
 
 function StatCard({ label, value, sub, icon, tint }) {
   return (
@@ -261,6 +262,7 @@ export default function DashboardPage({
   onReset,
   aiEnabled,
   onReanalyze,
+  onAnalyzeFolder,
   reanalyzing,
   reanalysisError,
 }) {
@@ -306,6 +308,14 @@ export default function DashboardPage({
   const metricCoverage = data.metrics?.partial
     ? `from ${data.total_files.toLocaleString()} of ${data.discovered_files.toLocaleString()} files`
     : undefined;
+  const topDirectories = getTopDirectoriesByFileCount(data.nodes);
+  const analyzeFolder = (directory) => {
+    const ref = encodeURIComponent(data.ref || data.default_branch);
+    const path = directory.split("/").map(encodeURIComponent).join("/");
+    onAnalyzeFolder(
+      `https://github.com/${encodeURIComponent(data.owner)}/${encodeURIComponent(data.repo_name)}/tree/${ref}/${path}`,
+    );
+  };
   const selectNode = (node) => {
     setSelectedNode(node);
     setHighlightSet(null);
@@ -636,6 +646,32 @@ export default function DashboardPage({
           )}
           {data.truncated && (
             <div>GitHub truncated the repository tree; discovered counts may be incomplete.</div>
+          )}
+          {onAnalyzeFolder && topDirectories.length > 0 && (
+            <div style={{ marginTop: 6 }}>
+              <div>Analyze a folder for a more complete view:</div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 5 }}>
+                {topDirectories.map(({ path, count }) => (
+                  <button
+                    key={path}
+                    type="button"
+                    onClick={() => analyzeFolder(path)}
+                    title={`Analyze ${path} (${count} files)`}
+                    style={{
+                      padding: "4px 7px",
+                      border: "1px solid var(--warning-border)",
+                      borderRadius: 5,
+                      background: "var(--surface)",
+                      color: "var(--warning-fg)",
+                      cursor: "pointer",
+                      font: "inherit",
+                    }}
+                  >
+                    {path} ({count})
+                  </button>
+                ))}
+              </div>
+            </div>
           )}
         </div>
       )}
