@@ -39,6 +39,7 @@ class MetricNode(BaseModel):
 
 
 class GraphMetrics(BaseModel):
+    partial: bool = False
     cycle_count: int
     cycles: list[list[str]]
     top_fan_in: list[MetricNode]

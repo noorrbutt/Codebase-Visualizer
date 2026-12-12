@@ -14,6 +14,7 @@ def test_graph_metrics_find_cycles_fan_counts_and_orphans():
     )
 
     assert metrics == {
+        "partial": False,
         "cycle_count": 1,
         "cycles": [["a.py", "b.py"]],
         "top_fan_in": [
@@ -30,6 +31,13 @@ def test_graph_metrics_find_cycles_fan_counts_and_orphans():
         "orphan_count": 1,
         "orphans": ["alone.py"],
     }
+
+
+def test_graph_metrics_include_partial_flag():
+    metrics = compute_graph_metrics(["app.py"], [], partial=True)
+
+    assert metrics["partial"] is True
+    assert compute_graph_metrics(["app.py"], [])["partial"] is False
 
 
 def test_graph_metrics_find_self_contained_cycle_and_orphan():

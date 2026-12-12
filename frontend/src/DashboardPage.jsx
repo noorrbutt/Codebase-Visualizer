@@ -114,10 +114,16 @@ const ICONS = {
   ),
 };
 
-function MetricPathList({ title, items, onSelectPath, formatItem = (item) => item.path }) {
+function MetricPathList({
+  title,
+  items,
+  onSelectPath,
+  formatItem = (item) => item.path,
+  titleTooltip,
+}) {
   return (
     <div style={{ minWidth: 0 }}>
-      <p style={{ fontFamily: "'DM Sans', sans-serif", fontSize: 11, fontWeight: 600, color: "var(--muted)", letterSpacing: "0.06em", textTransform: "uppercase", margin: "0 0 8px" }}>
+      <p title={titleTooltip} style={{ fontFamily: "'DM Sans', sans-serif", fontSize: 11, fontWeight: 600, color: "var(--muted)", letterSpacing: "0.06em", textTransform: "uppercase", margin: "0 0 8px" }}>
         {title}
       </p>
       {items.length > 0 ? items.map((item) => {
@@ -155,7 +161,14 @@ function ArchitectureMetrics({ metrics, onSelectPath }) {
           items={metrics.cycles.flatMap((cycle) => cycle)}
           onSelectPath={onSelectPath}
         />
-        <MetricPathList title={`Orphans (${metrics.orphan_count})`} items={metrics.orphans} onSelectPath={onSelectPath} />
+        <MetricPathList
+          title={`Orphans (${metrics.orphan_count})`}
+          titleTooltip={metrics.partial
+            ? "May include files whose importers were not analyzed."
+            : undefined}
+          items={metrics.orphans}
+          onSelectPath={onSelectPath}
+        />
       </div>
     </div>
   );
@@ -290,6 +303,9 @@ export default function DashboardPage({
   const totalLines = data.nodes.reduce((s, n) => s + (n.line_count || 0), 0);
   const connectedCount = new Set(data.edges.flatMap((e) => [e.source, e.target])).size;
   const analyzedAgo = formatRelativeTime(data.updated_at);
+  const metricCoverage = data.metrics?.partial
+    ? `from ${data.total_files.toLocaleString()} of ${data.discovered_files.toLocaleString()} files`
+    : undefined;
   const selectNode = (node) => {
     setSelectedNode(node);
     setHighlightSet(null);
@@ -715,12 +731,14 @@ export default function DashboardPage({
                 <StatCard
                   label="Cycles"
                   value={data.metrics.cycle_count.toLocaleString()}
+                  sub={metricCoverage}
                   icon={ICONS.cycles}
                   tint={{ bg: "var(--card-orange-bg)", fg: "var(--card-orange-fg)" }}
                 />
                 <StatCard
                   label="Orphans"
                   value={data.metrics.orphan_count.toLocaleString()}
+                  sub={metricCoverage}
                   icon={ICONS.orphans}
                   tint={{ bg: "var(--card-gray-bg)", fg: "var(--card-gray-fg)" }}
                 />

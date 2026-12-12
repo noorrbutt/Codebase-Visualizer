@@ -1,6 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import DashboardPage from "./DashboardPage";
 
@@ -37,6 +37,10 @@ function makeData(overrides = {}) {
 }
 
 describe("DashboardPage refresh state", () => {
+  beforeEach(() => {
+    window.history.replaceState(null, "", "/");
+  });
+
   afterEach(() => cleanup());
 
   it("shows a refresh banner without unmounting the graph", async () => {
@@ -64,5 +68,51 @@ describe("DashboardPage refresh state", () => {
     );
     await user.click(screen.getByRole("button", { name: "Dismiss refresh failure" }));
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("labels partial metrics and explains orphan uncertainty", () => {
+    render(
+      <DashboardPage
+        data={makeData({
+          total_files: 5,
+          discovered_files: 10,
+          metrics: {
+            partial: true,
+            cycle_count: 1,
+            cycles: [],
+            top_fan_in: [],
+            top_fan_out: [],
+            orphan_count: 2,
+            orphans: [],
+          },
+        })}
+      />,
+    );
+
+    expect(screen.getAllByText("from 5 of 10 files")).toHaveLength(2);
+    expect(screen.getByText("Orphans (2)").getAttribute("title")).toBe(
+      "May include files whose importers were not analyzed.",
+    );
+  });
+
+  it("does not add partial metric labels to complete repositories", () => {
+    render(
+      <DashboardPage
+        data={makeData({
+          metrics: {
+            partial: false,
+            cycle_count: 1,
+            cycles: [],
+            top_fan_in: [],
+            top_fan_out: [],
+            orphan_count: 2,
+            orphans: [],
+          },
+        })}
+      />,
+    );
+
+    expect(screen.queryByText("from 1 of 1 files")).toBeNull();
+    expect(screen.getByText("Orphans (2)").getAttribute("title")).toBeNull();
   });
 });

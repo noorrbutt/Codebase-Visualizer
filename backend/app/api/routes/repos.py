@@ -1655,6 +1655,10 @@ def get_repo_by_name(owner: str, repo: str, db: Session = Depends(get_db)) -> An
         metrics=compute_graph_metrics(
             (node.path for node in node_records),
             ({"source": edge.source, "target": edge.target} for edge in edges),
+            partial=(
+                record.discovered_files is not None
+                and record.discovered_files > record.total_files
+            ),
         ),
     )
 
@@ -1696,5 +1700,9 @@ def get_repo(repo_id: int, db: Session = Depends(get_db)) -> AnalyzeResponse:
         metrics=compute_graph_metrics(
             (node.path for node in node_records),
             ({"source": edge.source, "target": edge.target} for edge in edges),
+            partial=(
+                repo.discovered_files is not None
+                and repo.discovered_files > repo.total_files
+            ),
         ),
     )

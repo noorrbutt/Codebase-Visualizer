@@ -18,7 +18,7 @@ class MetricNode(TypedDict):
 
 
 def compute_graph_metrics(
-    node_paths: Iterable[str], edges: Iterable[GraphEdge]
+    node_paths: Iterable[str], edges: Iterable[GraphEdge], partial: bool = False
 ) -> dict[str, object]:
     paths = sorted(set(node_paths))
     path_set = set(paths)
@@ -109,6 +109,7 @@ def compute_graph_metrics(
         and infer_file_role(path) != "test"
     ]
     return {
+        "partial": partial,
         "cycle_count": len(components),
         "cycles": components[:10],
         "top_fan_in": top_nodes(fan_in),
