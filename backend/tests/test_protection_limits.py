@@ -1,4 +1,6 @@
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
 from types import SimpleNamespace
 
 import pytest
@@ -54,6 +56,7 @@ class FakeRedis:
         self.values: dict[str, int] = {}
         self.expirations: dict[str, int] = {}
         self.sorted_sets: dict[str, dict[str, float]] = {}
+        self._script_lock = Lock()
 
     def incr(self, key: str) -> int:
         self.values[key] = self.values.get(key, 0) + 1
@@ -62,6 +65,21 @@ class FakeRedis:
     def decr(self, key: str) -> int:
         self.values[key] = self.values.get(key, 0) - 1
         return self.values[key]
+
+    def register_script(self, _script: str):
+        def execute(*, keys: list[str], args: list[int]) -> int:
+            with self._script_lock:
+                for index, key in enumerate(keys):
+                    if self.values.get(key, 0) >= int(args[index]):
+                        return index + 1
+
+                for index, key in enumerate(keys):
+                    self.incr(key)
+                    if self.ttl(key) == -1:
+                        self.expire(key, int(args[index + len(keys)]))
+                return 0
+
+        return execute
 
     def expire(self, key: str, ttl: int) -> bool:
         self.expirations[key] = ttl
@@ -399,6 +417,29 @@ def test_ai_global_budget_rejection_does_not_increment_counters():
         service.ensure_budget_available(client_ip="198.51.100.8")
 
     assert redis.values == counts
+
+
+def test_concurrent_ai_budget_reservations_never_exceed_limit(fake_redis):
+    service = AIService(
+        hourly_limit=5,
+        daily_limit=100,
+        client_hourly_limit=100,
+        client_daily_limit=100,
+        redis_client=fake_redis,
+    )
+
+    def reserve_budget() -> bool:
+        try:
+            service.ensure_budget_available()
+            return True
+        except AIBudgetExceededError:
+            return False
+
+    with ThreadPoolExecutor(max_workers=24) as executor:
+        successes = list(executor.map(lambda _: reserve_budget(), range(60)))
+
+    assert sum(successes) == 5
+    assert fake_redis.get("ai_budget:hourly") == "5"
 
 
 def test_ai_budget_counters_receive_ttl_when_initialized():

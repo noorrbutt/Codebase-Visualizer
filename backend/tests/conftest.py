@@ -1,4 +1,5 @@
 import time
+from threading import Lock
 
 import pytest
 
@@ -14,6 +15,7 @@ class InMemoryRedis:
         self.values: dict[str, int] = {}
         self.expirations: dict[str, float] = {}
         self.sorted_sets: dict[str, dict[str, float]] = {}
+        self._script_lock = Lock()
         # internal clock (float seconds since epoch) so tests can advance time
         self._now = time.time()
 
@@ -36,6 +38,22 @@ class InMemoryRedis:
         value = int(self.get(key) or 0) - 1
         self.values[key] = value
         return value
+
+    def register_script(self, _script: str):
+        def execute(*, keys: list[str], args: list[int]) -> int:
+            with self._script_lock:
+                for index, key in enumerate(keys):
+                    count = int(self.get(key) or 0)
+                    if count >= int(args[index]):
+                        return index + 1
+
+                for index, key in enumerate(keys):
+                    self.incr(key)
+                    if self.ttl(key) == -1:
+                        self.expire(key, int(args[index + len(keys)]))
+                return 0
+
+        return execute
 
     def expire(self, key: str, ttl: int) -> bool:
         # set expiration relative to the internal clock

@@ -17,6 +17,25 @@ logger = get_logger(__name__)
 
 GROQ_MODEL = "openai/gpt-oss-120b"
 
+_AI_BUDGET_SCRIPT = """
+for i = 1, 4 do
+    local count = tonumber(redis.call("GET", KEYS[i])) or 0
+    local limit = tonumber(ARGV[i])
+    if count >= limit then
+        return i
+    end
+end
+
+for i = 1, 4 do
+    redis.call("INCR", KEYS[i])
+    if redis.call("TTL", KEYS[i]) == -1 then
+        redis.call("EXPIRE", KEYS[i], tonumber(ARGV[i + 4]))
+    end
+end
+
+return 0
+"""
+
 
 def _truncate_at_sentence_end(text: str, max_chars: int = 600) -> str:
     if len(text) <= max_chars:
@@ -100,23 +119,21 @@ class AIService:
                 "AI request daily client budget exceeded",
             ),
         )
-        incremented: list[str] = []
-        for key, ttl, limit, log_message, error_message in counters:
-            count = self._increment_budget_counter(redis_client, key, ttl)
-            if count > limit:
-                redis_client.decr(key)
-                for incremented_key in reversed(incremented):
-                    redis_client.decr(incremented_key)
-                logger.warning(log_message, client_identifier, count, limit)
-                raise AIBudgetExceededError(error_message)
-            incremented.append(key)
-
-    @staticmethod
-    def _increment_budget_counter(redis_client: Redis, key: str, ttl: int) -> int:
-        count = int(redis_client.incr(key))
-        if count == 1 or redis_client.ttl(key) == -1:
-            redis_client.expire(key, ttl)
-        return count
+        reserve_budget = redis_client.register_script(_AI_BUDGET_SCRIPT)
+        failed_index = int(
+            reserve_budget(
+                keys=[key for key, _, _, _, _ in counters],
+                args=[
+                    *(limit for _, _, limit, _, _ in counters),
+                    *(ttl for _, ttl, _, _, _ in counters),
+                ],
+            )
+        )
+        if failed_index:
+            key, _, limit, log_message, error_message = counters[failed_index - 1]
+            count = int(redis_client.get(key) or 0) + 1
+            logger.warning(log_message, client_identifier, count, limit)
+            raise AIBudgetExceededError(error_message)
 
     def generate_repo_summary(
         self,
