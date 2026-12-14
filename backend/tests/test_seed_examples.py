@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from backend.scripts import seed_examples
+from scripts import seed_examples
 
 
 class FakeResponse:
