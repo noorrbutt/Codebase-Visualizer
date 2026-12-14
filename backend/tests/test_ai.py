@@ -133,7 +133,7 @@ def test_analyze_file_uses_safe_defaults_for_unknown_ai_categories():
 
 def test_generate_repo_summary_includes_optional_repository_context(monkeypatch):
     service = AIService()
-    service.ensure_budget_available = lambda client_ip=None: None
+    service.ensure_budget_available = lambda client_ip=None, **kwargs: None
     captured = {}
 
     class FakeResponse:

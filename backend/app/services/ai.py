@@ -79,12 +79,15 @@ class AIService:
         )
         self.auto_hourly_limit = settings.AI_AUTO_HOURLY_LIMIT
         self.auto_daily_limit = settings.AI_AUTO_DAILY_LIMIT
+        self.summary_reserved_hourly = settings.AI_SUMMARY_RESERVED_HOURLY
         self._redis_client = redis_client
 
     def _get_redis_client(self) -> Redis:
         return self._redis_client or get_redis_client()
 
-    def ensure_budget_available(self, client_ip: str | None = None) -> None:
+    def ensure_budget_available(
+        self, client_ip: str | None = None, *, is_summary: bool = False
+    ) -> None:
         redis_client = self._get_redis_client()
         client_identifier = client_ip or "unknown"
         is_system_client = bool(client_ip and client_ip.startswith("system:"))
@@ -99,12 +102,17 @@ class AIService:
         daily_key = "ai_budget:daily"
         client_hourly_key = f"ai_budget:hourly:{client_identifier}"
         client_daily_key = f"ai_budget:daily:{client_identifier}"
+        global_hourly_limit = (
+            self.hourly_limit
+            if is_summary
+            else max(0, self.hourly_limit - self.summary_reserved_hourly)
+        )
 
         counters = (
             (
                 hourly_key,
                 3600,
-                self.hourly_limit,
+                global_hourly_limit,
                 "AI hourly budget exceeded for client {}: global_hourly={} limit={}",
                 "AI request hourly budget exceeded",
             ),
@@ -171,7 +179,7 @@ class AIService:
         if not self.client:
             raise AIServiceError("GROQ_API_KEY not configured")
 
-        self.ensure_budget_available(client_ip=client_ip)
+        self.ensure_budget_available(client_ip=client_ip, is_summary=True)
 
         context = [
             f"Repository: {repo_name}",

@@ -150,6 +150,11 @@ class DummyGroqClient:
         self.chat = DummyGroqChat(handler)
 
 
+@pytest.fixture(autouse=True)
+def disable_ai_summary_reservation_for_budget_unit_tests(monkeypatch):
+    monkeypatch.setattr(settings, "AI_SUMMARY_RESERVED_HOURLY", 0)
+
+
 def test_github_service_caps_large_file_tree(monkeypatch):
     service = GithubService()
     tree_payload = {
@@ -305,9 +310,38 @@ def test_ai_service_enforces_budget_limits():
     service = AIService(hourly_limit=1, daily_limit=1, redis_client=FakeRedis())
 
     service.ensure_budget_available()
-
     with pytest.raises(AIServiceError):
         service.ensure_budget_available()
+
+
+def test_file_budget_reserves_hourly_capacity_for_repo_summaries(monkeypatch):
+    monkeypatch.setattr(settings, "AI_SUMMARY_RESERVED_HOURLY", 2)
+    redis = FakeRedis()
+    service = AIService(
+        hourly_limit=5,
+        daily_limit=20,
+        client_hourly_limit=20,
+        client_daily_limit=20,
+        redis_client=redis,
+    )
+
+    for index in range(3):
+        service.ensure_budget_available(client_ip=f"file-client-{index}")
+
+    with pytest.raises(AIBudgetExceededError, match="hourly budget exceeded"):
+        service.ensure_budget_available(client_ip="file-client-extra")
+    assert redis.get("ai_budget:hourly") == "3"
+
+    service.client = DummyGroqClient(
+        lambda *args, **kwargs: DummyGroqResponse('{"summary":"summary"}')
+    )
+    assert service.generate_repo_summary("owner/repo", ["src/app.py"]) == "summary"
+    assert redis.get("ai_budget:hourly") == "4"
+
+    assert service.generate_repo_summary("owner/repo", ["src/app.py"]) == "summary"
+    assert redis.get("ai_budget:hourly") == "5"
+    with pytest.raises(AIBudgetExceededError, match="hourly budget exceeded"):
+        service.generate_repo_summary("owner/repo", ["src/app.py"])
 
 
 def test_ai_service_global_budget_exceeded_even_with_new_client_ip():
