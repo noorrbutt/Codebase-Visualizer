@@ -39,9 +39,15 @@ class InMemoryRedis:
         self.values[key] = value
         return value
 
-    def register_script(self, _script: str):
+    def register_script(self, script: str):
         def execute(*, keys: list[str], args: list[int]) -> int:
             with self._script_lock:
+                if "DECR" in script:
+                    for key in keys:
+                        if int(self.get(key) or 0) > 0:
+                            self.decr(key)
+                    return 0
+
                 for index, key in enumerate(keys):
                     count = int(self.get(key) or 0)
                     if count >= int(args[index]):

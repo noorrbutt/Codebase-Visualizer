@@ -36,6 +36,17 @@ end
 return 0
 """
 
+_AI_BUDGET_REFUND_SCRIPT = """
+for i = 1, 4 do
+    local count = tonumber(redis.call("GET", KEYS[i])) or 0
+    if count > 0 then
+        redis.call("DECR", KEYS[i])
+    end
+end
+
+return 0
+"""
+
 
 def _truncate_at_sentence_end(text: str, max_chars: int = 600) -> str:
     if len(text) <= max_chars:
@@ -135,6 +146,19 @@ class AIService:
             logger.warning(log_message, client_identifier, count, limit)
             raise AIBudgetExceededError(error_message)
 
+    def refund_budget(self, client_ip: str | None = None) -> None:
+        client_identifier = client_ip or "unknown"
+        keys = [
+            "ai_budget:hourly",
+            "ai_budget:daily",
+            f"ai_budget:hourly:{client_identifier}",
+            f"ai_budget:daily:{client_identifier}",
+        ]
+        refund_budget = self._get_redis_client().register_script(
+            _AI_BUDGET_REFUND_SCRIPT
+        )
+        refund_budget(keys=keys, args=[])
+
     def generate_repo_summary(
         self,
         repo_name: str,
@@ -205,9 +229,14 @@ class AIService:
                 raise AIServiceError("Groq returned an empty repo summary")
 
             return summary
-        except AIServiceError:
+        except AIBudgetExceededError:
             raise
+        except AIServiceError:
+            self.refund_budget(client_ip)
+            raise
+
         except Exception as exc:
+            self.refund_budget(client_ip)
             raise AIServiceError(str(exc)) from exc
 
     def _call_analyze_file(self, file_path: str, snippet: str) -> Dict[str, str]:
@@ -323,29 +352,45 @@ class AIService:
 
         logger.info("Sending file analysis prompt to Groq for {}", file_path)
 
-        for attempt in range(3):
-            try:
-                remaining = max(0.1, deadline - loop.time())
-                return await asyncio.wait_for(
-                    asyncio.to_thread(self._call_analyze_file, file_path, snippet),
-                    timeout=remaining,
+        try:
+            for attempt in range(3):
+                try:
+                    remaining = max(0.1, deadline - loop.time())
+                    return await asyncio.wait_for(
+                        asyncio.to_thread(self._call_analyze_file, file_path, snippet),
+                        timeout=remaining,
+                    )
+                except asyncio.TimeoutError as exc:
+                    last_exc = exc
+                    if deadline <= loop.time():
+                        raise AIServiceError(
+                            f"AI file analysis timed out after {timeout_seconds}s"
+                        ) from exc
+                except AIMalformedResponseError:
+                    raise
+                except Exception as exc:
+                    last_exc = exc
+                    retryable = self._is_retryable_rate_limit_error(exc) or self._is_json_validate_error(exc)
+                    if not retryable or attempt == 2:
+                        raise AIServiceError(str(exc)) from exc
+
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    raise AIServiceError(
+                        f"AI file analysis timed out after {timeout_seconds}s"
+                    )
+
+                wait = min(2.0, remaining)
+                logger.warning(
+                    "Groq rate limit hit for {}, waiting {:.1f}s before retry",
+                    file_path,
+                    wait,
                 )
-            except asyncio.TimeoutError as exc:
-                last_exc = exc
-                if deadline <= loop.time():
-                    raise AIServiceError(f"AI file analysis timed out after {timeout_seconds}s") from exc
-            except Exception as exc:
-                last_exc = exc
-                retryable = self._is_retryable_rate_limit_error(exc) or self._is_json_validate_error(exc)
-                if not retryable or attempt == 2:
-                    raise AIServiceError(str(exc)) from exc
+                await asyncio.sleep(wait)
 
-            remaining = deadline - loop.time()
-            if remaining <= 0:
-                raise AIServiceError(f"AI file analysis timed out after {timeout_seconds}s")
-
-            wait = min(2.0, remaining)
-            logger.warning("Groq rate limit hit for {}, waiting {:.1f}s before retry", file_path, wait)
-            await asyncio.sleep(wait)
-
-        raise AIServiceError(str(last_exc))
+            raise AIServiceError(str(last_exc))
+        except AIBudgetExceededError:
+            raise
+        except AIServiceError:
+            self.refund_budget(client_ip)
+            raise

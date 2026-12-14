@@ -1,6 +1,7 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -15,7 +16,12 @@ from app.config import settings
 import app.api.routes.repos as repos_module
 import app.services.ai as ai_module
 import app.main as main_module
-from app.exceptions import AIBudgetExceededError, AIServiceError, RepoNotFoundError
+from app.exceptions import (
+    AIBudgetExceededError,
+    AIServiceError,
+    AIMalformedResponseError,
+    RepoNotFoundError,
+)
 from app.schemas.repository import AnalyzeRequest
 from app.services.ai import AIService
 from app.services.github import GithubService
@@ -66,9 +72,15 @@ class FakeRedis:
         self.values[key] = self.values.get(key, 0) - 1
         return self.values[key]
 
-    def register_script(self, _script: str):
+    def register_script(self, script: str):
         def execute(*, keys: list[str], args: list[int]) -> int:
             with self._script_lock:
+                if "DECR" in script:
+                    for key in keys:
+                        if self.values.get(key, 0) > 0:
+                            self.decr(key)
+                    return 0
+
                 for index, key in enumerate(keys):
                     if self.values.get(key, 0) >= int(args[index]):
                         return index + 1
@@ -442,6 +454,124 @@ def test_concurrent_ai_budget_reservations_never_exceed_limit(fake_redis):
     assert fake_redis.get("ai_budget:hourly") == "5"
 
 
+def _track_budget_refunds(service, monkeypatch):
+    calls = []
+    refund_budget = service.refund_budget
+
+    def tracked_refund(client_ip=None):
+        calls.append(client_ip)
+        refund_budget(client_ip)
+
+    monkeypatch.setattr(service, "refund_budget", tracked_refund)
+    return calls
+
+
+def _assert_client_budget_refunded(redis, client_ip):
+    keys = (
+        "ai_budget:hourly",
+        "ai_budget:daily",
+        f"ai_budget:hourly:{client_ip}",
+        f"ai_budget:daily:{client_ip}",
+    )
+    assert [int(redis.get(key) or 0) for key in keys] == [0, 0, 0, 0]
+
+
+@pytest.mark.parametrize(
+    ("failure", "expected_error"),
+    [
+        ("provider", AIServiceError),
+        ("malformed", AIMalformedResponseError),
+    ],
+)
+def test_generate_repo_summary_refunds_budget_on_failure(
+    monkeypatch, failure, expected_error
+):
+    client_ip = "198.51.100.7"
+    redis = FakeRedis()
+    service = AIService(redis_client=redis)
+    refunds = _track_budget_refunds(service, monkeypatch)
+
+    def fail_provider(*args, **kwargs):
+        if failure == "malformed":
+            return DummyGroqResponse("not valid json")
+        raise RuntimeError("provider unavailable")
+
+    service.client = DummyGroqClient(fail_provider)
+
+    with pytest.raises(expected_error):
+        service.generate_repo_summary("owner/repo", ["src/app.py"], client_ip=client_ip)
+
+    assert refunds == [client_ip]
+    _assert_client_budget_refunded(redis, client_ip)
+
+
+@pytest.mark.parametrize(
+    ("failure", "expected_error"),
+    [
+        ("provider", AIServiceError),
+        ("malformed", AIMalformedResponseError),
+        ("timeout", AIServiceError),
+    ],
+)
+def test_analyze_file_refunds_budget_on_failure(
+    monkeypatch, failure, expected_error
+):
+    client_ip = "198.51.100.7"
+    redis = FakeRedis()
+    service = AIService(redis_client=redis)
+    refunds = _track_budget_refunds(service, monkeypatch)
+    service.client = DummyGroqClient(lambda *args, **kwargs: DummyGroqResponse(""))
+
+    def fail_provider(*args, **kwargs):
+        if failure == "malformed":
+            raise AIMalformedResponseError("invalid_json")
+        if failure == "timeout":
+            time.sleep(0.2)
+            return {}
+        raise RuntimeError("provider unavailable")
+
+    monkeypatch.setattr(service, "_call_analyze_file", fail_provider)
+
+    with pytest.raises(expected_error):
+        asyncio.run(
+            service.analyze_file(
+                "src/app.py",
+                "print('hello')",
+                timeout_seconds=0.005 if failure == "timeout" else 1,
+                client_ip=client_ip,
+            )
+        )
+
+    assert refunds == [client_ip]
+    _assert_client_budget_refunded(redis, client_ip)
+
+
+def test_budget_rejection_does_not_refund(monkeypatch):
+    service = AIService(hourly_limit=0, redis_client=FakeRedis())
+    refunds = _track_budget_refunds(service, monkeypatch)
+    service.client = DummyGroqClient(lambda *args, **kwargs: DummyGroqResponse(""))
+
+    with pytest.raises(AIBudgetExceededError):
+        service.generate_repo_summary("owner/repo", ["src/app.py"])
+    with pytest.raises(AIBudgetExceededError):
+        asyncio.run(service.analyze_file("src/app.py", "print('hello')"))
+
+    assert refunds == []
+
+
+def test_refund_budget_never_decrements_counters_below_zero():
+    client_ip = "198.51.100.7"
+    redis = FakeRedis()
+    service = AIService(redis_client=redis)
+
+    service.refund_budget(client_ip)
+    service.ensure_budget_available(client_ip)
+    service.refund_budget(client_ip)
+    service.refund_budget(client_ip)
+
+    _assert_client_budget_refunded(redis, client_ip)
+
+
 def test_ai_budget_counters_receive_ttl_when_initialized():
     redis = FakeRedis()
     service = AIService(redis_client=redis)
@@ -508,6 +638,7 @@ def test_ai_service_retries_with_async_sleep_and_timeout(monkeypatch):
     service = AIService(hourly_limit=10, daily_limit=10)
     service.client = object()
     service.ensure_budget_available = lambda client_ip=None: None
+    service.refund_budget = lambda client_ip=None: None
 
     slept: list[float] = []
 
@@ -537,6 +668,7 @@ def test_ai_service_does_not_retry_on_malformed_model_output(monkeypatch):
         lambda *args, **kwargs: DummyGroqResponse("```json\nnot actually json")
     )
     service.ensure_budget_available = lambda client_ip=None: None
+    service.refund_budget = lambda client_ip=None: None
 
     slept: list[float] = []
 
