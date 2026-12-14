@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { getLangColor, COMPLEXITY_COLOR } from "../../utils/lang";
-import { apiFetch } from "../../utils/api";
+import { apiFetchWithTurnstile } from "../../utils/turnstile";
 import { buildAdjacency, transitiveDependents } from "../../utils/graph";
 import { getAnalysisError } from "../../utils/analysisErrors";
 import SourceView from "./SourceView";
@@ -119,7 +119,7 @@ export default function NodeDetail({
     setAnalysisRateLimited(false);
 
     const doFetch = async () => {
-      return apiFetch(`/files/analyze`, {
+      return apiFetchWithTurnstile(`/files/analyze`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

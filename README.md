@@ -259,8 +259,10 @@ Backend tests cover import parsing (`test_parser.py`, `test_import_resolution.py
 | `REDIS_URL` | No | Redis connection string for rate limiting and repo analysis coordination. Defaults to `redis://localhost:6379/0`. |
 | `GITHUB_TOKEN` | No | Optional GitHub Personal Access Token. Raises GitHub API rate limits from 60/hr to 5000/hr. |
 | `API_KEY` | No | Server side key required on `X-API-Key` for repo read/write endpoints when set. Not a real secret once shipped to the browser; it deters casual abuse only, and should be paired with infra level rate limiting in production. |
+| `TURNSTILE_SECRET` | No | Cloudflare Turnstile server-side secret. When set, uncached repo and file analysis require a valid token; configure the matching public site key in `VITE_TURNSTILE_SITE_KEY`. |
 | `VITE_API_URL` | No | Frontend only backend base URL for local development. Not an auth boundary. |
 | `VITE_API_KEY` | No | Sent as `X-API-Key` from the browser; mirrors `API_KEY` if set. |
+| `VITE_TURNSTILE_SITE_KEY` | No | Public Cloudflare Turnstile site key; required by the frontend when `TURNSTILE_SECRET` is enabled. |
 | `RATE_LIMIT_REQUESTS_PER_MINUTE` | No | Per IP request cap for public endpoints. |
 | `MAX_REPO_FILES` | No | Cap on files ingested per repository analysis. |
 | `AUTO_ANALYZE_TOP_FILES` | No | Number of highest fan-in files to analyze automatically after repository analysis; defaults to `5`, set to `0` to disable. |

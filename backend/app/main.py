@@ -95,8 +95,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
     allow_methods=["GET", "POST"],
-    # X-API-Key is an optional casual deterrent for POST analysis endpoints.
-    allow_headers=["Content-Type", "X-API-Key"],
+    # These headers support optional API-key and Turnstile verification on analysis endpoints.
+    allow_headers=["Content-Type", "X-API-Key", "X-Turnstile-Token"],
 )
 
 

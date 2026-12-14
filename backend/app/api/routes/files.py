@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request
 import requests
 
-from app.api.dependencies import _require_api_key
+from app.api.dependencies import _require_api_key, verify_turnstile
 from app.database import SessionLocal
 from app.exceptions import AIBudgetExceededError, AIServiceError
 from app.config import settings
@@ -155,6 +155,8 @@ async def analyze_file(
         return cached_response
     if context is None:
         raise RuntimeError("File analysis context was not loaded")
+
+    await verify_turnstile(request)
 
     try:
         content = await asyncio.to_thread(

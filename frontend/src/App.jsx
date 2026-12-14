@@ -5,6 +5,7 @@ import { apiFetch } from "./utils/api";
 import { pollRepoStatus } from "./utils/poll";
 import { errorMessage, normalizeRepoInput } from "./utils/repoInput";
 import { readRecentRepos, rememberRecentRepo } from "./utils/recentRepos";
+import { apiFetchWithTurnstile } from "./utils/turnstile";
 
 function getRepoPath(owner, repo) {
   return `/r/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
@@ -342,7 +343,7 @@ export default function App() {
     setFailureMessage("");
     setRepoName(`${owner}/${repo}`);
     try {
-      const res = await apiFetch(`/repos/analyze`, {
+      const res = await apiFetchWithTurnstile(`/repos/analyze`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -475,7 +476,7 @@ export default function App() {
     };
 
     try {
-      const response = await apiFetch("/repos/analyze", {
+      const response = await apiFetchWithTurnstile("/repos/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ github_url: githubUrl, force: true }),

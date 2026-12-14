@@ -14,7 +14,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
-from app.api.dependencies import _require_api_key
+from app.api.dependencies import _require_api_key, verify_turnstile
 from app.database import SessionLocal, get_db
 from app.models.file_edge import FileEdge as FileEdgeModel
 from app.models.file_node import FileNode
@@ -1492,6 +1492,8 @@ async def analyze_repo(
                         nodes=[],
                         edges=[],
                     )
+
+        await verify_turnstile(request)
 
         if not await asyncio.to_thread(repo_global_analysis_rate_limiter.allow, "all"):
             raise HTTPException(

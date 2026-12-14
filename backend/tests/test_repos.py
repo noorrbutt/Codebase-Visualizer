@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+import app.api.dependencies as dependencies_module
 import app.api.routes.repos as repos_module
 import app.api.routes.files as files_module
 import app.database as database_module
@@ -113,6 +114,18 @@ def test_cors_allows_configured_frontend_origin(client):
     assert response.status_code == 200
     assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
 
+    preflight = client.options(
+        "/repos/analyze",
+        headers={
+            "Origin": "http://localhost:5173",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type,x-turnstile-token",
+        },
+    )
+
+    assert preflight.status_code == 200
+    assert "x-turnstile-token" in preflight.headers["access-control-allow-headers"].lower()
+
 
 def test_concurrent_analysis_slot_acquires_release_each_token():
     fake_redis = InMemoryRedis()
@@ -211,6 +224,12 @@ def test_list_repos_can_filter_featured_repositories(client):
 
 def test_analyze_marks_cached_repo_featured(client, monkeypatch):
     monkeypatch.setattr(repos_module.repo_rate_limiter, "allow", lambda ip: True)
+    monkeypatch.setattr(repos_module.settings, "TURNSTILE_SECRET", "test-secret")
+    monkeypatch.setattr(
+        dependencies_module.requests,
+        "post",
+        lambda *args, **kwargs: pytest.fail("cached repo should not require CAPTCHA"),
+    )
 
     with database_module.SessionLocal() as db:
         repo = Repository(
@@ -239,6 +258,52 @@ def test_analyze_marks_cached_repo_featured(client, monkeypatch):
         repo = db.get(Repository, repo_id)
         assert repo is not None
         assert repo.is_featured is True
+
+
+def test_cached_file_analysis_does_not_require_turnstile(client, monkeypatch):
+    monkeypatch.setattr(files_module.file_rate_limiter, "allow", lambda ip: True)
+    monkeypatch.setattr(files_module.settings, "TURNSTILE_SECRET", "test-secret")
+    monkeypatch.setattr(
+        dependencies_module.requests,
+        "post",
+        lambda *args, **kwargs: pytest.fail("cached file should not require CAPTCHA"),
+    )
+
+    with database_module.SessionLocal() as db:
+        repo = Repository(
+            owner="octocat",
+            repo_name="hello-world",
+            github_url="https://github.com/octocat/hello-world",
+            default_branch="main",
+            status="ready",
+        )
+        db.add(repo)
+        db.flush()
+        db.add(
+            FileNode(
+                repo_id=repo.id,
+                file_path="src/app.py",
+                language="python",
+                line_count=1,
+                import_count=0,
+                ai_summary="summary",
+                ai_summary_detail="detail",
+                ai_complexity="low",
+                ai_role="utility",
+                analyzed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            )
+        )
+        db.commit()
+        repo_id = repo.id
+
+    response = client.post(
+        "/files/analyze",
+        json={"repo_id": repo_id, "file_path": "src/app.py"},
+        headers={"X-API-Key": "test-api-key"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["ai_summary"] == "summary"
 
 
 def test_analyze_rejects_featured_flag_when_api_key_is_unconfigured(client, monkeypatch):
