@@ -32,7 +32,10 @@ def main() -> None:
         for full_name in EXAMPLES:
             response = session.post(
                 f"{api_url}/repos/analyze",
-                json={"github_url": f"https://github.com/{full_name}"},
+                json={
+                    "github_url": f"https://github.com/{full_name}",
+                    "is_featured": True,
+                },
                 headers=headers,
                 timeout=30,
             )

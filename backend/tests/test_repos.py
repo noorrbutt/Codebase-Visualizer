@@ -161,6 +161,103 @@ def test_repo_status_includes_error_message(client):
     }
 
 
+def test_list_repos_can_filter_featured_repositories(client):
+    with database_module.SessionLocal() as db:
+        db.add_all(
+            [
+                Repository(
+                    owner="featured",
+                    repo_name="ready",
+                    github_url="https://github.com/featured/ready",
+                    default_branch="main",
+                    status="ready",
+                    is_featured=True,
+                ),
+                Repository(
+                    owner="ordinary",
+                    repo_name="ready",
+                    github_url="https://github.com/ordinary/ready",
+                    default_branch="main",
+                    status="ready",
+                ),
+                Repository(
+                    owner="featured",
+                    repo_name="failed",
+                    github_url="https://github.com/featured/failed",
+                    default_branch="main",
+                    status="failed",
+                    is_featured=True,
+                ),
+            ]
+        )
+        db.commit()
+
+    featured_response = client.get(
+        "/repos/?featured=true&status=ready", headers={"X-API-Key": "test-api-key"}
+    )
+    nonfeatured_response = client.get(
+        "/repos/?featured=false&status=ready", headers={"X-API-Key": "test-api-key"}
+    )
+
+    assert featured_response.status_code == 200
+    assert [(repo["owner"], repo["repo_name"]) for repo in featured_response.json()] == [
+        ("featured", "ready")
+    ]
+    assert nonfeatured_response.status_code == 200
+    assert [(repo["owner"], repo["repo_name"]) for repo in nonfeatured_response.json()] == [
+        ("ordinary", "ready")
+    ]
+
+
+def test_analyze_marks_cached_repo_featured(client, monkeypatch):
+    monkeypatch.setattr(repos_module.repo_rate_limiter, "allow", lambda ip: True)
+
+    with database_module.SessionLocal() as db:
+        repo = Repository(
+            owner="octocat",
+            repo_name="hello-world",
+            github_url="https://github.com/octocat/hello-world",
+            default_branch="main",
+            status="ready",
+        )
+        db.add(repo)
+        db.commit()
+        repo_id = repo.id
+
+    response = client.post(
+        "/repos/analyze",
+        json={
+            "github_url": "https://github.com/octocat/hello-world",
+            "is_featured": True,
+        },
+        headers={"X-API-Key": "test-api-key"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["id"] == repo_id
+    with database_module.SessionLocal() as db:
+        repo = db.get(Repository, repo_id)
+        assert repo is not None
+        assert repo.is_featured is True
+
+
+def test_analyze_rejects_featured_flag_when_api_key_is_unconfigured(client, monkeypatch):
+    monkeypatch.setattr(repos_module.settings, "API_KEY", None)
+
+    response = client.post(
+        "/repos/analyze",
+        json={
+            "github_url": "https://github.com/octocat/hello-world",
+            "is_featured": True,
+        },
+    )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == (
+        "Featuring repositories requires API_KEY to be configured"
+    )
+
+
 def test_failed_refresh_keeps_ready_repository_snapshot(client):
     with database_module.SessionLocal() as db:
         repo = Repository(

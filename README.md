@@ -95,7 +95,7 @@ committed features:
 
 ## Features
 
-- One-click example repositories and a home-page list of recently analyzed ready repositories
+- One-click example repositories, a featured repository list, and a local "Your recent" list
 - Shareable repository dashboards at `/r/{owner}/{repo}`
 - Architecture metrics for dependency cycles, fan-in/fan-out, and orphaned files
 - Interactive dependency graph (force directed) with pan, zoom, and drag
@@ -182,7 +182,7 @@ The API is now live at `http://localhost:8000`, with interactive docs at `http:/
 
 Background tasks perform AI analysis and repository summarization asynchronously. Large repositories may take a while to finish processing; poll `GET /repos/{id}/status` to track progress.
 
-To populate the demo repositories against a running backend, set `API_URL` and optionally `API_KEY`, then run `python scripts/seed_examples.py` from the `backend` directory.
+To populate the demo repositories against a running backend, set `API_URL` and `API_KEY`, then run `python scripts/seed_examples.py` from the `backend` directory. The script marks its example repositories as featured; featuring requires `API_KEY` to be configured on the backend.
 
 ### 2. Frontend
 
@@ -204,7 +204,7 @@ Full interactive schema is available at `/docs` once the backend is running. Sum
 | Method | Endpoint | Description | Auth |
 |---|---|---|---|
 | `POST` | `/repos/analyze` | Queue analysis of a public GitHub repo (`{"github_url": "..."}`). Returns the created repo record; graph data populates asynchronously. | `X-API-Key` (if `API_KEY` is set) |
-| `GET` | `/repos/` | List previously analyzed repositories; supports `status`, `limit`, and `offset` query parameters (for example, `/repos/?status=ready&limit=6`). | `X-API-Key` (if `API_KEY` is set) |
+| `GET` | `/repos/` | List previously analyzed repositories; supports `status`, `featured`, `limit`, and `offset` query parameters (for example, `/repos/?featured=true&status=ready&limit=6`). | `X-API-Key` (if `API_KEY` is set) |
 | `GET` | `/repos/by-name/{owner}/{repo}` | Fetch a repository's full graph by owner and repository name (case-insensitive). | `X-API-Key` (if `API_KEY` is set) |
 | `GET` | `/repos/{repo_id}` | Fetch a repo's full graph (nodes and edges), status, and computed architecture metrics. | `X-API-Key` (if `API_KEY` is set) |
 | `GET` | `/repos/{repo_id}/status` | Poll analysis status (`parsing`, `ready`, or `failed`). | `X-API-Key` (if `API_KEY` is set) |

@@ -20,6 +20,7 @@ class Repository(Base):
     progress_done = Column(Integer, nullable=True)
     progress_total = Column(Integer, nullable=True)
     truncated = Column(Boolean, nullable=False, default=False, server_default=false())
+    is_featured = Column(Boolean, nullable=False, default=False, server_default=false())
     summary = Column(Text, nullable=True)
     status = Column(String, nullable=False, default="parsing")
     refresh_status = Column(String, nullable=True)

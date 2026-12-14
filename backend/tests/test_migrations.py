@@ -4,7 +4,7 @@ from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Integer, create_engine, inspect, text
+from sqlalchemy import Boolean, Integer, create_engine, inspect, text
 
 from app.config import settings
 
@@ -56,18 +56,24 @@ def test_repository_skipped_files_migration_upgrades_sqlite(tmp_path, monkeypatc
             revision = connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
+            is_featured = connection.execute(
+                text("SELECT is_featured FROM repository WHERE id = 1")
+            ).scalar_one()
             languages = dict(
                 connection.execute(
                     text("SELECT file_path, language FROM file_node")
                 ).all()
             )
-        assert revision == "20261211_add_repo_refresh_status"
+        assert revision == "20261214_add_repo_featured"
+        assert is_featured in (False, 0)
         assert isinstance(columns["progress_done"]["type"], Integer)
         assert columns["progress_done"]["nullable"] is True
         assert isinstance(columns["progress_total"]["type"], Integer)
         assert columns["progress_total"]["nullable"] is True
         assert columns["refresh_status"]["nullable"] is True
         assert columns["refresh_error"]["nullable"] is True
+        assert isinstance(columns["is_featured"]["type"], Boolean)
+        assert columns["is_featured"]["nullable"] is False
         assert languages == {
             "src/app.ts": "typescript",
             "src/view.tsx": "typescript",
@@ -85,6 +91,6 @@ def test_repository_skipped_files_migration_upgrades_sqlite(tmp_path, monkeypatc
             rebuilt_revision = connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
-        assert rebuilt_revision == "20261211_add_repo_refresh_status"
+        assert rebuilt_revision == "20261214_add_repo_featured"
     finally:
         engine.dispose()

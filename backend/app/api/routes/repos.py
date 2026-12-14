@@ -919,6 +919,7 @@ def _create_repo_analysis_record(
     repo_name: str,
     branch: str,
     response_state: dict[str, str | None] | None = None,
+    is_featured: bool = False,
 ) -> int:
     db = SessionLocal()
     try:
@@ -936,6 +937,8 @@ def _create_repo_analysis_record(
 
         if requery:
             repo = requery
+            if is_featured:
+                repo.is_featured = True
             repo.repo_name = repo_name
             repo.owner = owner
             repo.default_branch = branch
@@ -959,6 +962,7 @@ def _create_repo_analysis_record(
                 commit_sha=None,
                 total_files=0,
                 status="parsing",
+                is_featured=is_featured,
                 refresh_status=None,
                 refresh_error=None,
                 stage=None,
@@ -990,6 +994,21 @@ def _create_repo_analysis_record(
         db.rollback()
         logger.error("Failed to save repository {}: {}", repo_key, exc)
         raise HTTPException(status_code=500, detail="Failed to persist repository data") from exc
+    finally:
+        db.close()
+
+
+def _mark_repo_featured(repo_key: str) -> None:
+    db = SessionLocal()
+    try:
+        repo = db.query(Repository).filter(Repository.github_url == repo_key).first()
+        if repo is None:
+            return
+        repo.is_featured = True
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     finally:
         db.close()
 
@@ -1390,6 +1409,12 @@ async def analyze_repo(
     background_tasks: BackgroundTasks,
     request: Request = None,
 ) -> AnalyzeResponse:
+    if payload.is_featured and not settings.API_KEY:
+        raise HTTPException(
+            status_code=403,
+            detail="Featuring repositories requires API_KEY to be configured",
+        )
+
     client_ip = IPRateLimiter.resolve_client_ip(request)
     if not await asyncio.to_thread(repo_rate_limiter.allow, client_ip):
         raise HTTPException(status_code=429, detail="Rate limit exceeded for repository analysis")
@@ -1408,6 +1433,8 @@ async def analyze_repo(
 
     slot_token: str | None = None
     try:
+        if payload.is_featured:
+            await asyncio.to_thread(_mark_repo_featured, repo_key)
         cached_repo = await asyncio.to_thread(
             _get_fresh_repo_analysis, repo_key, payload.force
         )
@@ -1453,6 +1480,8 @@ async def analyze_repo(
                 held_locks.append((resolved_repo_key, resolved_lock_token))
                 repo_key = resolved_repo_key
 
+                if payload.is_featured:
+                    await asyncio.to_thread(_mark_repo_featured, repo_key)
                 cached_repo = await asyncio.to_thread(
                     _get_fresh_repo_analysis, repo_key, payload.force
                 )
@@ -1502,6 +1531,7 @@ async def analyze_repo(
             repo_name,
             branch,
             response_state,
+            payload.is_featured,
         )
 
         try:
@@ -1587,11 +1617,14 @@ def list_repos(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     status: str | None = None,
+    featured: bool | None = None,
     db: Session = Depends(get_db),
 ) -> list[RepoListItem]:
     query = db.query(Repository)
     if status is not None:
         query = query.filter(Repository.status == status)
+    if featured is not None:
+        query = query.filter(Repository.is_featured == featured)
     repos = (
         query.order_by(Repository.created_at.desc())
         .offset(offset)

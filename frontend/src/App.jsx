@@ -4,6 +4,7 @@ import { getLangColor } from "./utils/lang";
 import { apiFetch } from "./utils/api";
 import { pollRepoStatus } from "./utils/poll";
 import { errorMessage, normalizeRepoInput } from "./utils/repoInput";
+import { readRecentRepos, rememberRecentRepo } from "./utils/recentRepos";
 
 function getRepoPath(owner, repo) {
   return `/r/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
@@ -23,20 +24,21 @@ function parseRepoPath(pathname) {
 function HomePage({ onAnalyze, onOpenRepo, loading, externalError, onClearError, initialUrl }) {
   const [url, setUrl] = useState(initialUrl);
   const [error, setError] = useState("");
-  const [recentRepos, setRecentRepos] = useState([]);
+  const [featuredRepos, setFeaturedRepos] = useState([]);
+  const [yourRecentRepos] = useState(readRecentRepos);
 
   useEffect(() => {
     let active = true;
-    apiFetch("/repos/?status=ready&limit=6")
+    apiFetch("/repos/?featured=true&status=ready&limit=6")
       .then((response) => {
-        if (!response.ok) throw new Error("Could not load recently analyzed repositories");
+        if (!response.ok) throw new Error("Could not load featured repositories");
         return response.json();
       })
       .then((repos) => {
-        if (active && Array.isArray(repos)) setRecentRepos(repos);
+        if (active && Array.isArray(repos)) setFeaturedRepos(repos);
       })
       .catch(() => {
-        if (active) setRecentRepos([]);
+        if (active) setFeaturedRepos([]);
       });
 
     return () => {
@@ -53,7 +55,7 @@ function HomePage({ onAnalyze, onOpenRepo, loading, externalError, onClearError,
 
   const handleExampleClick = (example) => {
     const exampleUrl = `https://github.com/${example.owner}/${example.repo}`;
-    const readyRepo = recentRepos.find(
+    const readyRepo = featuredRepos.find(
       (repo) => repo.github_url.replace(/\/+$/, "").toLowerCase() === exampleUrl.toLowerCase(),
     );
     if (readyRepo) {
@@ -148,13 +150,13 @@ function HomePage({ onAnalyze, onOpenRepo, loading, externalError, onClearError,
           </div>
         </section>
 
-        {recentRepos.length > 0 && (
-          <section aria-label="Recently analyzed repositories" style={{ marginTop: "1.5rem" }}>
+        {featuredRepos.length > 0 && (
+          <section aria-label="Featured repositories" style={{ marginTop: "1.5rem" }}>
             <p style={{ fontFamily: "'DM Sans', sans-serif", fontSize: 12, color: "var(--muted)", marginBottom: 10 }}>
-              Recently analyzed
+              Featured repositories
             </p>
             <div style={{ display: "flex", justifyContent: "center", gap: 8, flexWrap: "wrap" }}>
-              {recentRepos.map((repo) => (
+              {featuredRepos.map((repo) => (
                 <button
                   key={repo.id}
                   type="button"
@@ -163,6 +165,26 @@ function HomePage({ onAnalyze, onOpenRepo, loading, externalError, onClearError,
                   style={{ padding: "8px 12px", border: "1px solid var(--border)", borderRadius: 999, background: "var(--surface)", color: "var(--fg)", cursor: loading ? "not-allowed" : "pointer", fontFamily: "'DM Mono', monospace", fontSize: 12, opacity: loading ? 0.6 : 1 }}
                 >
                   {repo.owner}/{repo.repo_name}
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+        {yourRecentRepos.length > 0 && (
+          <section aria-label="Your recent repositories" style={{ marginTop: "1.5rem" }}>
+            <p style={{ fontFamily: "'DM Sans', sans-serif", fontSize: 12, color: "var(--muted)", marginBottom: 10 }}>
+              Your recent
+            </p>
+            <div style={{ display: "flex", justifyContent: "center", gap: 8, flexWrap: "wrap" }}>
+              {yourRecentRepos.map(({ owner, repo }) => (
+                <button
+                  key={`${owner}/${repo}`}
+                  type="button"
+                  disabled={loading}
+                  onClick={() => onAnalyze(`https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`)}
+                  style={{ padding: "8px 12px", border: "1px solid var(--border)", borderRadius: 999, background: "var(--surface)", color: "var(--fg)", cursor: loading ? "not-allowed" : "pointer", fontFamily: "'DM Mono', monospace", fontSize: 12, opacity: loading ? 0.6 : 1 }}
+                >
+                  {owner}/{repo}
                 </button>
               ))}
             </div>
@@ -385,6 +407,7 @@ export default function App() {
       if (!res.ok) throw new Error("Could not load repository");
       const json = await res.json();
       if (!isCurrent()) return;
+      rememberRecentRepo({ owner: json.owner, repo: json.repo_name });
       setData(json);
       setLoading(false);
       setView("dashboard");
@@ -614,6 +637,7 @@ export default function App() {
         const json = await response.json();
         if (!isCurrent()) return;
         if (json.status === "ready") {
+          rememberRecentRepo({ owner: json.owner, repo: json.repo_name });
           setData(json);
           setLoading(false);
           setView("dashboard");
