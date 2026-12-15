@@ -657,6 +657,7 @@ def test_analyze_status_and_detail_flow(client, monkeypatch):
     }
     assert detail_response.status_code == 200
     assert detail_response.json()["updated_at"] is not None
+    assert detail_response.json()["updated_at"].endswith("Z")
     assert detail_response.json()["nodes"][0]["path"] == "src/app.py"
     assert detail_response.json()["edges"][0]["source"] == "src/app.py"
     assert detail_response.json()["metrics"]["top_fan_out"] == [

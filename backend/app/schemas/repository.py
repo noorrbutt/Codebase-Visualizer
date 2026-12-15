@@ -1,8 +1,16 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 
-from pydantic import BaseModel, ConfigDict, HttpUrl
+from pydantic import BaseModel, ConfigDict, HttpUrl, field_serializer
+
+
+def _serialize_utc_datetime(value: datetime) -> str:
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    else:
+        value = value.astimezone(timezone.utc)
+    return value.isoformat().replace("+00:00", "Z")
 
 
 class AnalyzeRequest(BaseModel):
@@ -72,6 +80,10 @@ class AnalyzeResponse(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+    @field_serializer("updated_at", when_used="json")
+    def serialize_updated_at(self, value: datetime | None) -> str | None:
+        return _serialize_utc_datetime(value) if value is not None else None
+
 
 class RepoListItem(BaseModel):
     id: int
@@ -83,3 +95,7 @@ class RepoListItem(BaseModel):
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+    @field_serializer("created_at", when_used="json")
+    def serialize_created_at(self, value: datetime) -> str:
+        return _serialize_utc_datetime(value)

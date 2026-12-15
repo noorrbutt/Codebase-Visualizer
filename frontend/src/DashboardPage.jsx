@@ -8,6 +8,7 @@ import GraphView from "./components/graph/GraphView";
 import FileListPanel from "./components/panels/FileListPanel";
 import NodeDetail from "./components/panels/NodeDetail";
 import { copyMermaidGraph, exportGraphJson, exportGraphPng } from "./utils/export";
+import { formatRelativeTime, parseApiDate } from "./utils/date";
 import { getTopDirectoriesByFileCount } from "./utils/repoInput";
 
 function StatCard({ label, value, sub, icon, tint }) {
@@ -230,28 +231,9 @@ const exportButtonStyle = {
   boxShadow: "var(--shadow-md)",
 };
 
-function formatRelativeTime(value) {
-  if (!value) return null;
-  const timestamp = new Date(value).getTime();
-  if (!Number.isFinite(timestamp)) return null;
-  const elapsedSeconds = Math.max(0, (Date.now() - timestamp) / 1000);
-  if (elapsedSeconds < 60) return "just now";
-
-  const units = [
-    ["year", 31_536_000],
-    ["month", 2_592_000],
-    ["day", 86_400],
-    ["hour", 3_600],
-    ["minute", 60],
-  ];
-  const [unit, secondsPerUnit] = units.find(([, seconds]) => elapsedSeconds >= seconds);
-  return new Intl.RelativeTimeFormat(undefined, { numeric: "auto" })
-    .format(-Math.floor(elapsedSeconds / secondsPerUnit), unit);
-}
-
 function formatUpdatedAt(value) {
   if (!value) return "the last successful analysis";
-  const timestamp = new Date(value).getTime();
+  const timestamp = parseApiDate(value).getTime();
   if (!Number.isFinite(timestamp)) return "the last successful analysis";
   return new Intl.DateTimeFormat(undefined, {
     dateStyle: "medium",

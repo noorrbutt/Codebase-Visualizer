@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import DashboardPage from "./DashboardPage";
+import { formatRelativeTime, parseApiDate } from "./utils/date";
 
 vi.mock("./components/charts/LangDonut", () => ({ default: () => null }));
 vi.mock("./components/charts/ComplexityChart", () => ({ default: () => null }));
@@ -41,7 +42,26 @@ describe("DashboardPage refresh state", () => {
     window.history.replaceState(null, "", "/");
   });
 
-  afterEach(() => cleanup());
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  it("parses naive API timestamps as UTC", () => {
+    vi.stubEnv("TZ", "Asia/Karachi");
+    expect(parseApiDate("2026-12-15T17:40:00").getTime()).toBe(
+      Date.UTC(2026, 11, 15, 17, 40, 0),
+    );
+  });
+
+  it("formats naive API timestamps relative to UTC in Karachi", () => {
+    const timestamp = Date.UTC(2026, 11, 15, 17, 40, 0);
+    vi.stubEnv("TZ", "Asia/Karachi");
+    vi.spyOn(Date, "now").mockReturnValue(timestamp + 5 * 60 * 1000);
+
+    expect(formatRelativeTime("2026-12-15T17:40:00")).toBe("5 minutes ago");
+  });
 
   it("shows a refresh banner without unmounting the graph", async () => {
     const user = userEvent.setup();
