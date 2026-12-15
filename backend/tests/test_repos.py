@@ -49,6 +49,11 @@ class FakeStartupMutex:
         return None
 
 
+class FakeCompletedTask:
+    def add_done_callback(self, callback):
+        callback(self)
+
+
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     db_path = tmp_path / "test.db"
@@ -2724,6 +2729,7 @@ def test_resume_pending_repo_analyses_schedules_background_tasks(tmp_path, monke
         def create_task(self, coro):
             coro.close()
             scheduled.append(coro)
+            return FakeCompletedTask()
 
     monkeypatch.setattr(repos_module.asyncio, "get_running_loop", lambda: FakeTaskLoop())
 
@@ -2803,6 +2809,7 @@ def test_resume_pending_repo_analyses_runs_repos_sequentially(tmp_path, monkeypa
 
     async def run_resume():
         await repos_module.resume_pending_repo_analyses()
+        assert scheduled[0] in repos_module._bg_tasks
         await asyncio.gather(*scheduled)
 
     asyncio.run(run_resume())
@@ -2814,6 +2821,29 @@ def test_resume_pending_repo_analyses_runs_repos_sequentially(tmp_path, monkeypa
         ("start", expected_ids[1]),
         ("end", expected_ids[1]),
     ]
+
+
+def test_resume_pending_repo_analyses_ignores_startup_lock_release_error(
+    tmp_path, monkeypatch
+):
+    db_path = tmp_path / "pending-release-error.db"
+    engine = create_engine(f"sqlite:///{db_path}", connect_args={"check_same_thread": False})
+    test_session_local = sessionmaker(
+        bind=engine, autoflush=False, autocommit=False, expire_on_commit=False
+    )
+    monkeypatch.setattr(repos_module, "SessionLocal", test_session_local)
+    Base.metadata.create_all(bind=engine)
+
+    async def fail_release(self, name, token):
+        raise RedisError("Redis unavailable")
+
+    async def acquire(self, name, timeout=20.0, poll_interval=0.2):
+        return "token"
+
+    monkeypatch.setattr(repos_module.RedisMutex, "acquire", acquire)
+    monkeypatch.setattr(repos_module.RedisMutex, "release", fail_release)
+
+    asyncio.run(repos_module.resume_pending_repo_analyses())
 
 
 def test_deleting_repository_cascades_to_related_rows(client):
@@ -2910,6 +2940,7 @@ def test_resume_pending_repo_analyses_reclaims_recent_and_stale_rows(tmp_path, m
         def create_task(self, coro):
             coro.close()
             scheduled.append(coro)
+            return FakeCompletedTask()
 
     monkeypatch.setattr(repos_module.asyncio, "get_running_loop", lambda: FakeTaskLoop())
 
@@ -2963,6 +2994,7 @@ def test_startup_reclaim_lock_skips_second_call(tmp_path, monkeypatch):
         def create_task(self, coro):
             coro.close()
             scheduled.append(coro)
+            return FakeCompletedTask()
 
     monkeypatch.setattr(repos_module.asyncio, "get_running_loop", lambda: FakeLoop())
 
@@ -3076,6 +3108,7 @@ def test_resume_pending_repo_analyses_reclaims_crashed_worker_lock_after_timeout
         def create_task(self, coro):
             coro.close()
             scheduled.append(coro)
+            return FakeCompletedTask()
 
     monkeypatch.setattr(repos_module.asyncio, "get_running_loop", lambda: FakeTaskLoop())
 

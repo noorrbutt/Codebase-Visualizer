@@ -11,6 +11,7 @@ from urllib.parse import quote
 
 import requests
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
+from redis.exceptions import RedisError
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
@@ -1390,7 +1391,9 @@ async def resume_pending_repo_analyses() -> None:
                 skipped += len(reclaimed_repos)
                 reclaimed = 0
             else:
-                loop.create_task(_resume_repo_analyses_sequentially(reclaimed_repos))
+                _track_background_task(
+                    loop.create_task(_resume_repo_analyses_sequentially(reclaimed_repos))
+                )
                 for repo_args in reclaimed_repos:
                     logger.info(
                         "Rescheduled pending analysis for repo {} (reclaimed)",
@@ -1400,7 +1403,10 @@ async def resume_pending_repo_analyses() -> None:
         logger.info("Resume pending analyses summary: reclaimed={} skipped={}", reclaimed, skipped)
     finally:
         db.close()
-        await startup_mutex.release("reclaim", token)
+        try:
+            await startup_mutex.release("reclaim", token)
+        except RedisError as exc:
+            logger.warning("Failed to release startup reclaim lock: {}", exc)
 
 
 @router.post("/analyze", response_model=AnalyzeResponse, dependencies=[Depends(_require_api_key)])
