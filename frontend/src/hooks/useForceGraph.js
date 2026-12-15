@@ -5,6 +5,54 @@ function nodeRadius(fanIn) {
   return Math.max(5, Math.min(14, 5 + fanIn * 1.4));
 }
 
+function positionsAreNearCollinear(nodes) {
+  if (!nodes || nodes.length < 3) return false;
+
+  const meanX = nodes.reduce((sum, node) => sum + node.x, 0) / nodes.length;
+  const meanY = nodes.reduce((sum, node) => sum + node.y, 0) / nodes.length;
+  let varianceX = 0;
+  let varianceY = 0;
+  let covariance = 0;
+  nodes.forEach((node) => {
+    const dx = node.x - meanX;
+    const dy = node.y - meanY;
+    varianceX += dx * dx;
+    varianceY += dy * dy;
+    covariance += dx * dy;
+  });
+  varianceX /= nodes.length;
+  varianceY /= nodes.length;
+  covariance /= nodes.length;
+
+  const trace = varianceX + varianceY;
+  const discriminant = Math.sqrt(
+    (varianceX - varianceY) ** 2 + 4 * covariance ** 2,
+  );
+  const largestVariance = (trace + discriminant) / 2;
+  const smallestVariance = (trace - discriminant) / 2;
+  return largestVariance === 0 || smallestVariance / largestVariance < 0.01;
+}
+
+export function createInitialNodePositions(paths, width, height) {
+  const positions = new Map();
+  [...paths].sort().forEach((path, index) => {
+    let jitterHash = 0x9e3779b9;
+    for (let charIndex = 0; charIndex < path.length; charIndex++) {
+      jitterHash = Math.imul(jitterHash ^ path.charCodeAt(charIndex), 0x85ebca6b);
+    }
+    jitterHash >>>= 0;
+    const jitterX = ((jitterHash & 0xffff) / 0xffff - 0.5) * 4;
+    const jitterY = (((jitterHash >>> 16) / 0xffff) - 0.5) * 4;
+    const angle = index * 2.399963;
+    const radius = 24 * Math.sqrt(index + 1);
+    positions.set(path, {
+      x: width / 2 + Math.cos(angle) * radius + jitterX,
+      y: height / 2 + Math.sin(angle) * radius + jitterY,
+    });
+  });
+  return positions;
+}
+
 function folderColor(path) {
   const folder = path.split("/")[0];
   let hash = 2166136261;
@@ -24,7 +72,10 @@ export function useForceGraph(
   { visiblePaths, searchQuery, neighborhoodOnly, highlightSet, colorBy },
   initialSimulation,
 ) {
-  const simRef = useRef(initialSimulation?.nodes || null);
+  const discardRestoredSimulation = positionsAreNearCollinear(initialSimulation?.nodes);
+  const simRef = useRef(
+    discardRestoredSimulation ? null : initialSimulation?.nodes || null,
+  );
   const simulationSignature = useMemo(
     () => JSON.stringify({
       nodes: nodes.map((node) => [node.id, node.path, node.import_count]),
@@ -32,7 +83,9 @@ export function useForceGraph(
     }),
     [edges, nodes],
   );
-  const previousSimulationSignatureRef = useRef(initialSimulation?.signature || null);
+  const previousSimulationSignatureRef = useRef(
+    discardRestoredSimulation ? null : initialSimulation?.signature || null,
+  );
   const animRef = useRef(null);
   const alphaRef = useRef(0);
   const restartSimulationRef = useRef(null);
@@ -362,21 +415,20 @@ export function useForceGraph(
     const W = 1200;
     const H = 900;
     const existingNodes = new Map((simRef.current || []).map((node) => [node.path, node]));
+    const initialPositions = createInitialNodePositions(
+      nodes.map((node) => node.path),
+      W,
+      H,
+    );
     const sim = nodes.map((node) => {
       const existing = existingNodes.get(node.path);
       if (existing) return Object.assign(existing, node);
 
-      let hash = 2166136261;
-      for (let index = 0; index < node.path.length; index++) {
-        hash ^= node.path.charCodeAt(index);
-        hash = Math.imul(hash, 16777619);
-      }
-      const xFraction = (hash >>> 0) / 0xffffffff;
-      const yFraction = ((hash ^ (hash >>> 16)) >>> 0) / 0xffffffff;
+      const position = initialPositions.get(node.path);
       return {
         ...node,
-        x: W / 2 + (xFraction - 0.5) * 400,
-        y: H / 2 + (yFraction - 0.5) * 400,
+        x: position.x,
+        y: position.y,
         vx: 0,
         vy: 0,
       };
@@ -411,10 +463,21 @@ export function useForceGraph(
           if (a.id === b.id) return;
           const dx = a.x - b.x;
           const dy = a.y - b.y;
-          const d = Math.sqrt(dx * dx + dy * dy) || 1;
+          const distance = Math.sqrt(dx * dx + dy * dy);
+          const d = distance || 1;
           const rep = 700 / (d * d);
           a.vx += dx * rep * alpha;
           a.vy += dy * rep * alpha;
+          const minDistance = nodeRadius(degreeByPath.fanIn.get(a.path) || 0)
+            + nodeRadius(degreeByPath.fanIn.get(b.path) || 0)
+            + 6;
+          if (distance < minDistance) {
+            const directionX = distance ? dx / distance : (a.path < b.path ? 1 : -1);
+            const directionY = distance ? dy / distance : 0;
+            const push = (minDistance - distance) * 0.05 * alpha;
+            a.vx += directionX * push;
+            a.vy += directionY * push;
+          }
         });
       });
 
@@ -484,7 +547,7 @@ export function useForceGraph(
       cancelFrame();
       restartSimulationRef.current = null;
     };
-  }, [nodes, edges, draw, fit, simulationSignature]);
+  }, [nodes, edges, draw, fit, simulationSignature, degreeByPath.fanIn]);
 
   useEffect(() => {
     draw();
