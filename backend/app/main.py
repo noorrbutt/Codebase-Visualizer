@@ -7,6 +7,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from redis.exceptions import RedisError
+from sqlalchemy import inspect
 
 from app.api.routes.files import router as files_router
 from app.api.routes.repos import (
@@ -15,6 +16,7 @@ from app.api.routes.repos import (
     router as repos_router,
 )
 from app.config import settings
+from app.database import engine
 from app.exceptions import (
     AIServiceError,
     GithubAccessError,
@@ -79,6 +81,11 @@ async def lifespan(app: FastAPI):
     _validate_production_settings(settings)
     if settings.APP_ENV == "production" and not settings.REDIS_REQUIRED:
         logger.warning("REDIS_REQUIRED=false has no effect in production; Redis remains required")
+
+    if not inspect(engine).has_table("repository"):
+        message = "Database not migrated: run `alembic upgrade head` in backend/"
+        logger.error(message)
+        raise RuntimeError(message)
 
     logger.info("Startup assumes Alembic migrations have already been applied; run `alembic upgrade head` before starting the app")
     initialize_repo_analysis_concurrency_gate()
