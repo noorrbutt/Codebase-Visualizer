@@ -10,6 +10,7 @@ import httpx
 import pytest
 import requests
 from fastapi.testclient import TestClient
+from redis.exceptions import RedisError
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -18,6 +19,7 @@ import app.api.routes.repos as repos_module
 import app.api.routes.files as files_module
 import app.database as database_module
 import app.main as main_module
+import app.services.coordination as coordination_module
 import app.services.rate_limit as rate_limit_module
 from app.database import Base
 from app.exceptions import (
@@ -141,6 +143,83 @@ def test_concurrent_analysis_slot_acquires_release_each_token():
 
     assert gate._slot_ttl_seconds == repos_module.settings.ANALYSIS_TIMEOUT_SECONDS + 60
     assert fake_redis.zcard(gate.KEY) == 0
+
+
+class UnavailableRedis:
+    def set(self, *args, **kwargs):
+        raise RedisError("Redis unavailable")
+
+    def get(self, *args, **kwargs):
+        raise RedisError("Redis unavailable")
+
+    def delete(self, *args, **kwargs):
+        raise RedisError("Redis unavailable")
+
+    def zremrangebyscore(self, *args, **kwargs):
+        raise RedisError("Redis unavailable")
+
+    def zcard(self, *args, **kwargs):
+        raise RedisError("Redis unavailable")
+
+    def zadd(self, *args, **kwargs):
+        raise RedisError("Redis unavailable")
+
+    def zrem(self, *args, **kwargs):
+        raise RedisError("Redis unavailable")
+
+
+def test_redis_mutex_uses_in_process_fallback_when_redis_optional(monkeypatch):
+    monkeypatch.setattr(repos_module.settings, "APP_ENV", "development")
+    monkeypatch.setattr(repos_module.settings, "REDIS_REQUIRED", False)
+    monkeypatch.setattr(coordination_module, "get_redis_client", UnavailableRedis)
+    mutex = RedisMutex(key_prefix="fallback_test", ttl_seconds=30)
+
+    async def exercise_mutex():
+        token = await mutex.acquire("same-key", timeout=0)
+        assert token is not None
+        assert await mutex.acquire("same-key", timeout=0) is None
+        await mutex.release("same-key", token)
+        token = await mutex.acquire("same-key", timeout=0)
+        assert token is not None
+        await mutex.release("same-key", token)
+
+    asyncio.run(exercise_mutex())
+
+
+def test_redis_concurrency_gate_uses_in_process_fallback_when_redis_optional(monkeypatch):
+    monkeypatch.setattr(repos_module.settings, "APP_ENV", "development")
+    monkeypatch.setattr(repos_module.settings, "REDIS_REQUIRED", False)
+    monkeypatch.setattr(coordination_module, "get_redis_client", UnavailableRedis)
+    gate = RedisConcurrencyGate(1, slot_ttl_seconds=30)
+
+    async def exercise_gate():
+        token = await gate.try_acquire()
+        assert token is not None
+        assert await gate.try_acquire() is None
+        await gate.release(token)
+        token = await gate.try_acquire()
+        assert token is not None
+        await gate.release(token)
+
+    asyncio.run(exercise_gate())
+
+
+@pytest.mark.parametrize("coordination_type", ["mutex", "gate"])
+def test_coordination_reraises_redis_error_when_redis_required(
+    monkeypatch, coordination_type
+):
+    monkeypatch.setattr(repos_module.settings, "APP_ENV", "development")
+    monkeypatch.setattr(repos_module.settings, "REDIS_REQUIRED", True)
+    monkeypatch.setattr(coordination_module, "get_redis_client", UnavailableRedis)
+
+    async def acquire():
+        if coordination_type == "mutex":
+            await RedisMutex(key_prefix="required_test").acquire("key", timeout=0)
+        else:
+            await RedisConcurrencyGate(1).try_acquire()
+
+    with pytest.raises(RedisError, match="Redis unavailable"):
+        asyncio.run(acquire())
 
 
 def test_repo_status_includes_error_message(client):

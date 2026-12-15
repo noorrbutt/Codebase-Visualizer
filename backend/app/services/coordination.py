@@ -1,13 +1,77 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 import uuid
 
 from redis import Redis
+from redis.exceptions import RedisError
 
 from app.config import settings
+from app.logging import get_logger
 from app.services.redis_client import get_redis_client
+
+logger = get_logger(__name__)
+
+_fallback_lock = threading.Lock()
+_fallback_mutexes: dict[str, tuple[str, float]] = {}
+_fallback_concurrency_slots: dict[str, float] = {}
+_fallback_warnings: set[str] = set()
+
+
+def _fallback_enabled(redis_client: Redis | None) -> bool:
+    return (
+        redis_client is None
+        and settings.APP_ENV != "production"
+        and not settings.REDIS_REQUIRED
+    )
+
+
+def _warn_fallback_once(class_name: str) -> None:
+    with _fallback_lock:
+        if class_name not in _fallback_warnings:
+            _fallback_warnings.add(class_name)
+            logger.warning("Redis unavailable; using in-process {} fallback", class_name)
+
+
+def _acquire_fallback_mutex(key: str, token: str, ttl_seconds: int) -> bool:
+    now = time.monotonic()
+    with _fallback_lock:
+        current = _fallback_mutexes.get(key)
+        if current is not None and current[1] > now:
+            return current[0] == token
+        _fallback_mutexes[key] = (token, now + ttl_seconds)
+        return True
+
+
+def _release_fallback_mutex(key: str, token: str) -> None:
+    with _fallback_lock:
+        current = _fallback_mutexes.get(key)
+        if current is not None and current[0] == token:
+            del _fallback_mutexes[key]
+
+
+def _acquire_fallback_slot(token: str, max_concurrent: int, ttl_seconds: int) -> bool:
+    now = time.time()
+    cutoff = now - ttl_seconds
+    with _fallback_lock:
+        expired = [
+            slot_token
+            for slot_token, timestamp in _fallback_concurrency_slots.items()
+            if timestamp <= cutoff
+        ]
+        for slot_token in expired:
+            del _fallback_concurrency_slots[slot_token]
+        if len(_fallback_concurrency_slots) >= max_concurrent:
+            return False
+        _fallback_concurrency_slots[token] = now
+        return True
+
+
+def _release_fallback_slot(token: str) -> None:
+    with _fallback_lock:
+        _fallback_concurrency_slots.pop(token, None)
 
 
 class RedisConcurrencyGate:
@@ -44,19 +108,36 @@ class RedisConcurrencyGate:
         return self._redis_client or get_redis_client()
 
     def _try_acquire_sync(self) -> str | None:
-        client = self._client()
         now = time.time()
         token = uuid.uuid4().hex
 
-        client.zremrangebyscore(self.KEY, "-inf", now - self._slot_ttl_seconds)
-        if client.zcard(self.KEY) < self._max_concurrent_analyses:
-            client.zadd(self.KEY, {token: now})
-            return token
-        return None
+        try:
+            client = self._client()
+            client.zremrangebyscore(self.KEY, "-inf", now - self._slot_ttl_seconds)
+            if client.zcard(self.KEY) < self._max_concurrent_analyses:
+                client.zadd(self.KEY, {token: now})
+                return token
+            return None
+        except RedisError:
+            if not _fallback_enabled(self._redis_client):
+                raise
+            _warn_fallback_once(type(self).__name__)
+            if _acquire_fallback_slot(
+                token, self._max_concurrent_analyses, self._slot_ttl_seconds
+            ):
+                return token
+            return None
 
     def _release_sync(self, token: str) -> None:
-        client = self._client()
-        client.zrem(self.KEY, token)
+        try:
+            client = self._client()
+            client.zrem(self.KEY, token)
+        except RedisError:
+            if not _fallback_enabled(self._redis_client):
+                raise
+            _warn_fallback_once(type(self).__name__)
+        if self._redis_client is None:
+            _release_fallback_slot(token)
 
     async def try_acquire(self) -> str | None:
         return await asyncio.to_thread(self._try_acquire_sync)
@@ -97,13 +178,26 @@ class RedisMutex:
         return f"{self._key_prefix}:{name}"
 
     def _acquire_sync(self, key: str, token: str) -> bool:
-        client = self._client()
-        return bool(client.set(key, token, nx=True, ex=self._ttl_seconds))
+        try:
+            client = self._client()
+            return bool(client.set(key, token, nx=True, ex=self._ttl_seconds))
+        except RedisError:
+            if not _fallback_enabled(self._redis_client):
+                raise
+            _warn_fallback_once(type(self).__name__)
+            return _acquire_fallback_mutex(key, token, self._ttl_seconds)
 
     def _release_sync(self, key: str, token: str) -> None:
-        client = self._client()
-        if client.get(key) == token:
-            client.delete(key)
+        try:
+            client = self._client()
+            if client.get(key) == token:
+                client.delete(key)
+        except RedisError:
+            if not _fallback_enabled(self._redis_client):
+                raise
+            _warn_fallback_once(type(self).__name__)
+        if self._redis_client is None:
+            _release_fallback_mutex(key, token)
 
     async def acquire(self, name: str, timeout: float = 20.0, poll_interval: float = 0.2) -> str | None:
         key = self._key(name)
