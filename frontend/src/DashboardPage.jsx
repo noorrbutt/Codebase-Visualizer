@@ -127,23 +127,25 @@ function MetricPathList({
       <p title={titleTooltip} style={{ fontFamily: "'DM Sans', sans-serif", fontSize: 11, fontWeight: 600, color: "var(--muted)", letterSpacing: "0.06em", textTransform: "uppercase", margin: "0 0 8px" }}>
         {title}
       </p>
-      {items.length > 0 ? items.map((item) => {
-        const path = typeof item === "string" ? item : item.path;
-        return (
-          <button
-            key={path}
-            type="button"
-            onClick={() => onSelectPath(path)}
-            style={{ display: "flex", justifyContent: "space-between", width: "100%", gap: 8, padding: "5px 0", border: 0, background: "transparent", color: "var(--fg-dim)", cursor: "pointer", textAlign: "left", fontFamily: "'DM Mono', monospace", fontSize: 11 }}
-            title={`Select ${path} in graph`}
-          >
-            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{formatItem(typeof item === "string" ? { path: item } : item)}</span>
-            {typeof item !== "string" && <span style={{ color: "var(--muted)", flexShrink: 0 }}>{item.count}</span>}
-          </button>
-        );
-      }) : (
-        <p style={{ fontFamily: "'DM Sans', sans-serif", fontSize: 12, color: "var(--muted)", margin: 0 }}>None</p>
-      )}
+      <div style={{ maxHeight: 210, overflowY: "auto", minWidth: 0 }}>
+        {items.length > 0 ? items.map((item) => {
+          const path = typeof item === "string" ? item : item.path;
+          return (
+            <button
+              key={path}
+              type="button"
+              onClick={() => onSelectPath(path)}
+              style={{ display: "flex", justifyContent: "space-between", width: "100%", gap: 8, padding: "5px 0", border: 0, background: "transparent", color: "var(--fg-dim)", cursor: "pointer", textAlign: "left", fontFamily: "'DM Mono', monospace", fontSize: 11 }}
+              title={`Select ${path} in graph`}
+            >
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{formatItem(typeof item === "string" ? { path: item } : item)}</span>
+              {typeof item !== "string" && <span style={{ color: "var(--muted)", flexShrink: 0 }}>{item.count}</span>}
+            </button>
+          );
+        }) : (
+          <p style={{ fontFamily: "'DM Sans', sans-serif", fontSize: 12, color: "var(--muted)", margin: 0 }}>None</p>
+        )}
+      </div>
     </div>
   );
 }
