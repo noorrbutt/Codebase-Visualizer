@@ -7,6 +7,7 @@ from typing import Dict, List
 
 from groq import Groq
 from redis import Redis
+from redis.exceptions import RedisError
 
 from app.config import settings
 from app.exceptions import AIBudgetExceededError, AIServiceError, AIMalformedResponseError
@@ -85,10 +86,13 @@ class AIService:
     def _get_redis_client(self) -> Redis:
         return self._redis_client or get_redis_client()
 
+    @staticmethod
+    def _redis_budget_fail_open() -> bool:
+        return settings.APP_ENV != "production" and not settings.REDIS_REQUIRED
+
     def ensure_budget_available(
         self, client_ip: str | None = None, *, is_summary: bool = False
     ) -> None:
-        redis_client = self._get_redis_client()
         client_identifier = client_ip or "unknown"
         is_system_client = bool(client_ip and client_ip.startswith("system:"))
         client_hourly_limit = (
@@ -138,21 +142,28 @@ class AIService:
                 "AI request daily client budget exceeded",
             ),
         )
-        reserve_budget = redis_client.register_script(_AI_BUDGET_SCRIPT)
-        failed_index = int(
-            reserve_budget(
-                keys=[key for key, _, _, _, _ in counters],
-                args=[
-                    *(limit for _, _, limit, _, _ in counters),
-                    *(ttl for _, ttl, _, _, _ in counters),
-                ],
+        try:
+            redis_client = self._get_redis_client()
+            reserve_budget = redis_client.register_script(_AI_BUDGET_SCRIPT)
+            failed_index = int(
+                reserve_budget(
+                    keys=[key for key, _, _, _, _ in counters],
+                    args=[
+                        *(limit for _, _, limit, _, _ in counters),
+                        *(ttl for _, ttl, _, _, _ in counters),
+                    ],
+                )
             )
-        )
-        if failed_index:
-            key, _, limit, log_message, error_message = counters[failed_index - 1]
-            count = int(redis_client.get(key) or 0) + 1
-            logger.warning(log_message, client_identifier, count, limit)
-            raise AIBudgetExceededError(error_message)
+            if failed_index:
+                key, _, limit, log_message, error_message = counters[failed_index - 1]
+                count = int(redis_client.get(key) or 0) + 1
+                logger.warning(log_message, client_identifier, count, limit)
+                raise AIBudgetExceededError(error_message)
+        except RedisError as exc:
+            if self._redis_budget_fail_open():
+                logger.warning("Redis unavailable; skipping AI budget enforcement in non-production")
+                return
+            raise AIServiceError("AI budget unavailable") from exc
 
     def refund_budget(self, client_ip: str | None = None) -> None:
         client_identifier = client_ip or "unknown"
@@ -162,10 +173,13 @@ class AIService:
             f"ai_budget:hourly:{client_identifier}",
             f"ai_budget:daily:{client_identifier}",
         ]
-        refund_budget = self._get_redis_client().register_script(
-            _AI_BUDGET_REFUND_SCRIPT
-        )
-        refund_budget(keys=keys, args=[])
+        try:
+            refund_budget = self._get_redis_client().register_script(
+                _AI_BUDGET_REFUND_SCRIPT
+            )
+            refund_budget(keys=keys, args=[])
+        except RedisError:
+            logger.warning("Redis unavailable; unable to refund AI budget")
 
     def generate_repo_summary(
         self,

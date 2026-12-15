@@ -2,6 +2,11 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
+from redis.exceptions import RedisError
+
+from app.config import settings
+from app.exceptions import AIServiceError
 from app.services.ai import AIService
 from tests.conftest import InMemoryRedis
 
@@ -248,3 +253,33 @@ def test_analyze_file_does_not_retry_on_unrelated_exception(monkeypatch):
         from app.exceptions import AIServiceError
 
         assert isinstance(exc, AIServiceError)
+
+
+class UnavailableRedis:
+    def register_script(self, script):
+        raise RedisError("Redis unavailable")
+
+
+def test_ai_budget_fails_open_when_redis_optional_in_development(monkeypatch):
+    monkeypatch.setattr(settings, "APP_ENV", "development")
+    monkeypatch.setattr(settings, "REDIS_REQUIRED", False)
+    service = AIService(redis_client=UnavailableRedis())
+
+    service.ensure_budget_available()
+
+
+def test_ai_budget_fails_closed_when_redis_unavailable_in_production(monkeypatch):
+    monkeypatch.setattr(settings, "APP_ENV", "production")
+    monkeypatch.setattr(settings, "REDIS_REQUIRED", False)
+    service = AIService(redis_client=UnavailableRedis())
+
+    with pytest.raises(AIServiceError, match="AI budget unavailable"):
+        service.ensure_budget_available()
+
+
+def test_ai_budget_refund_does_not_raise_when_redis_unavailable(monkeypatch):
+    monkeypatch.setattr(settings, "APP_ENV", "production")
+    monkeypatch.setattr(settings, "REDIS_REQUIRED", True)
+    service = AIService(redis_client=UnavailableRedis())
+
+    service.refund_budget()
