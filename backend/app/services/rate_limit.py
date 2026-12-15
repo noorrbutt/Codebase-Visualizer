@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ipaddress
+import threading
 import time
 
 from fastapi import HTTPException, Request
@@ -12,6 +13,9 @@ from app.logging import get_logger
 from app.services.redis_client import get_redis_client
 
 logger = get_logger(__name__)
+
+_warned_redis_prefixes: set[str] = set()
+_warned_redis_prefixes_lock = threading.Lock()
 
 
 class IPRateLimiter:
@@ -62,6 +66,18 @@ class IPRateLimiter:
     def _get_redis_client(self) -> Redis:
         return self._redis_client or get_redis_client()
 
+    @staticmethod
+    def _redis_optional() -> bool:
+        return settings.APP_ENV != "production" and not settings.REDIS_REQUIRED
+
+    def _warn_redis_unavailable_once(self, exc: RedisError) -> None:
+        with _warned_redis_prefixes_lock:
+            if self.key_prefix not in _warned_redis_prefixes:
+                _warned_redis_prefixes.add(self.key_prefix)
+                logger.warning(
+                    "Rate limiter Redis unavailable for {}: {}", self.key_prefix, exc
+                )
+
     def peek(self, ip_address: str, fail_open: bool = False) -> bool:
         """Check remaining capacity without incrementing the fixed-window counter."""
         now = time.time()
@@ -72,11 +88,12 @@ class IPRateLimiter:
             count = redis_client.get(key)
             current_count = int(count) if count is not None else 0
         except RedisError as exc:
+            if fail_open or self.fail_open_on_redis_error or self._redis_optional():
+                self._warn_redis_unavailable_once(exc)
+                return True
             logger.warning(
                 "Rate limiter Redis unavailable for {}: {}", self.key_prefix, exc
             )
-            if fail_open or self.fail_open_on_redis_error:
-                return True
             raise HTTPException(
                 status_code=503,
                 detail="Rate limiter unavailable, try again shortly",
@@ -100,11 +117,12 @@ class IPRateLimiter:
             if count == 1:
                 redis_client.expire(key, self.window_seconds + 1)
         except RedisError as exc:
+            if fail_open or self.fail_open_on_redis_error or self._redis_optional():
+                self._warn_redis_unavailable_once(exc)
+                return True
             logger.warning(
                 "Rate limiter Redis unavailable for {}: {}", self.key_prefix, exc
             )
-            if fail_open or self.fail_open_on_redis_error:
-                return True
             raise HTTPException(
                 status_code=503,
                 detail="Rate limiter unavailable, try again shortly",

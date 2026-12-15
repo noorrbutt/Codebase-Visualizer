@@ -237,6 +237,55 @@ def test_rate_limiter_window_expiry_allows_new_requests(monkeypatch):
     assert limiter.allow("203.0.113.2") is True
 
 
+@pytest.mark.parametrize("operation", ["allow", "peek"])
+def test_rate_limiter_fails_open_when_redis_optional_in_development(
+    monkeypatch, operation
+):
+    class UnavailableRedis:
+        def incr(self, key):
+            raise RedisError("Redis unavailable")
+
+        def get(self, key):
+            raise RedisError("Redis unavailable")
+
+    monkeypatch.setattr(settings, "APP_ENV", "development")
+    monkeypatch.setattr(settings, "REDIS_REQUIRED", False)
+    limiter = IPRateLimiter(
+        1,
+        60,
+        redis_client=UnavailableRedis(),
+        key_prefix=f"dev_optional_{operation}",
+    )
+
+    assert getattr(limiter, operation)("192.0.2.1") is True
+
+
+@pytest.mark.parametrize("operation", ["allow", "peek"])
+def test_rate_limiter_fails_closed_in_production(
+    monkeypatch, operation
+):
+    class UnavailableRedis:
+        def incr(self, key):
+            raise RedisError("Redis unavailable")
+
+        def get(self, key):
+            raise RedisError("Redis unavailable")
+
+    monkeypatch.setattr(settings, "APP_ENV", "production")
+    monkeypatch.setattr(settings, "REDIS_REQUIRED", False)
+    limiter = IPRateLimiter(
+        1,
+        60,
+        redis_client=UnavailableRedis(),
+        key_prefix=f"production_required_{operation}",
+    )
+
+    with pytest.raises(HTTPException) as exc_info:
+        getattr(limiter, operation)("192.0.2.1")
+
+    assert exc_info.value.status_code == 503
+
+
 def _forwarded_request(header: str | None, client_host: str = "203.0.113.5"):
     headers = {} if header is None else {"x-forwarded-for": header}
     return SimpleNamespace(headers=headers, client=SimpleNamespace(host=client_host))
@@ -829,6 +878,8 @@ def test_ip_rate_limiter_burst_within_same_second(fake_redis):
 
 
 def test_redis_rate_limit_failure_fails_open_for_repo_reads_only(monkeypatch):
+    monkeypatch.setattr(settings, "REDIS_REQUIRED", True)
+
     class UnavailableRedis:
         def incr(self, key):
             raise RedisError("Redis unavailable")
