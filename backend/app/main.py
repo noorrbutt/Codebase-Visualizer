@@ -77,6 +77,8 @@ async def lifespan(app: FastAPI):
     )
     # Validate production-sensitive settings (API key and GitHub token)
     _validate_production_settings(settings)
+    if settings.APP_ENV == "production" and not settings.REDIS_REQUIRED:
+        logger.warning("REDIS_REQUIRED=false has no effect in production; Redis remains required")
 
     logger.info("Startup assumes Alembic migrations have already been applied; run `alembic upgrade head` before starting the app")
     initialize_repo_analysis_concurrency_gate()

@@ -1,7 +1,7 @@
 import json
-from typing import Annotated
+from typing import Annotated, Self
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pathlib import Path
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
@@ -16,7 +16,7 @@ class Settings(BaseSettings):
     DATABASE_URL: str = f"sqlite:///{_default_db_path.as_posix()}"
     GITHUB_TOKEN: str | None = None
     REDIS_URL: str = "redis://localhost:6379/0"
-    REDIS_REQUIRED: bool = True
+    REDIS_REQUIRED: bool | None = None
     APP_ENV: str = "development"
     LOG_LEVEL: str = "INFO"
     # NoDecode stops pydantic-settings from parsing the env value as JSON first, so both
@@ -62,6 +62,12 @@ class Settings(BaseSettings):
                 return json.loads(text)
             return [origin.strip() for origin in text.split(",") if origin.strip()]
         return value
+
+    @model_validator(mode="after")
+    def set_redis_required_default(self) -> Self:
+        if self.REDIS_REQUIRED is None:
+            self.REDIS_REQUIRED = self.APP_ENV == "production"
+        return self
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
 
