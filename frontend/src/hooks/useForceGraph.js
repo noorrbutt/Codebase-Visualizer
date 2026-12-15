@@ -159,16 +159,32 @@ export function useForceGraph(
 
     const view = viewRef.current;
     const highlightedNodeIds = new Set();
+    const selectedNeighborPaths = new Set();
     if (view.selectedNode) {
       highlightedNodeIds.add(view.selectedNode.path);
       view.edges.forEach((e) => {
-        if (e.source === view.selectedNode.path) highlightedNodeIds.add(e.target);
-        if (e.target === view.selectedNode.path) highlightedNodeIds.add(e.source);
+        if (e.source === view.selectedNode.path) {
+          highlightedNodeIds.add(e.target);
+          selectedNeighborPaths.add(e.target);
+        }
+        if (e.target === view.selectedNode.path) {
+          highlightedNodeIds.add(e.source);
+          selectedNeighborPaths.add(e.source);
+        }
       });
     }
     view.highlightSet?.forEach((path) => highlightedNodeIds.add(path));
     const isVisible = (path) => view.allowedPaths.has(path);
     const query = view.searchQuery.trim().toLowerCase();
+    const degree = (path) =>
+      (degreeByPath.fanIn.get(path) || 0) + (degreeByPath.fanOut.get(path) || 0);
+    const topDegreePaths = new Set(
+      [...simRef.current]
+        .filter((node) => isVisible(node.path))
+        .sort((a, b) => degree(b.path) - degree(a.path) || a.path.localeCompare(b.path))
+        .slice(0, 15)
+        .map((node) => node.path),
+    );
 
     // Draw edges
     view.edges.forEach((e) => {
@@ -246,14 +262,66 @@ export function useForceGraph(
         ctx.globalAlpha = 1;
       }
 
-      if (!isDimmed && (scale > 0.55 || isSelected || isHovered)) {
-        const label = n.path.split("/").pop();
-        ctx.font = `${isSelected ? "500 " : ""}${11 / scale}px 'DM Mono', monospace`;
-        ctx.fillStyle = isSelected ? themeColor("--fg") : isConnected ? themeColor("--fg-dim") : themeColor("--subtle");
-        ctx.globalAlpha = isDimmed ? 0.08 : 1;
-        ctx.fillText(label, n.x + (r + 4) / scale, n.y + 4 / scale);
-        ctx.globalAlpha = 1;
-      }
+    });
+
+    const labelCandidates = simRef.current
+      .filter((node) => {
+        if (!isVisible(node.path)) return false;
+        if (scale > 1.5) return true;
+        return (
+          view.selectedNode?.path === node.path
+          || hoveredRef.current === node.path
+          || selectedNeighborPaths.has(node.path)
+          || topDegreePaths.has(node.path)
+        );
+      })
+      .sort((a, b) => {
+        const priority = (node) => {
+          if (view.selectedNode?.path === node.path) return 0;
+          if (hoveredRef.current === node.path) return 1;
+          if (selectedNeighborPaths.has(node.path)) return 2;
+          return 3;
+        };
+        return priority(a) - priority(b) || degree(b.path) - degree(a.path)
+          || a.path.localeCompare(b.path);
+      });
+    const labelBoxes = [];
+    labelCandidates.forEach((node) => {
+      const isSelected = view.selectedNode?.path === node.path;
+      const isConnected = selectedNeighborPaths.has(node.path);
+      const isSearchMatch = !query || node.path.toLowerCase().includes(query);
+      if (!isSearchMatch && !isSelected && hoveredRef.current !== node.path) return;
+
+      const radius = nodeRadius(degreeByPath.fanIn.get(node.path) || 0);
+      const label = node.path.split("/").pop();
+      const fontSize = 11 / scale;
+      const labelX = node.x + (radius + 4) / scale;
+      const labelY = node.y + 4 / scale;
+      ctx.font = `${isSelected ? "500 " : ""}${fontSize}px 'DM Mono', monospace`;
+      const labelWidth = ctx.measureText(label).width;
+      const padding = 2 / scale;
+      const labelBox = {
+        left: labelX - padding,
+        right: labelX + labelWidth + padding,
+        top: labelY - fontSize - padding,
+        bottom: labelY + fontSize * 0.25 + padding,
+      };
+      if (labelBoxes.some((box) =>
+        labelBox.left < box.right
+        && labelBox.right > box.left
+        && labelBox.top < box.bottom
+        && labelBox.bottom > box.top
+      )) return;
+
+      labelBoxes.push(labelBox);
+      ctx.strokeStyle = themeColor("--surface");
+      ctx.lineWidth = 3 / scale;
+      ctx.lineJoin = "round";
+      ctx.strokeText(label, labelX, labelY);
+      ctx.fillStyle = isSelected
+        ? themeColor("--fg")
+        : isConnected ? themeColor("--fg-dim") : themeColor("--subtle");
+      ctx.fillText(label, labelX, labelY);
     });
 
     ctx.restore();

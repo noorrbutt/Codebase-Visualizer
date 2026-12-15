@@ -279,10 +279,16 @@ export default function GraphView({
           fontFamily: "'DM Sans', sans-serif",
           fontSize: 11,
           color: "var(--muted)",
+          background: "var(--surface)",
+          opacity: 0.85,
+          border: "1px solid var(--border)",
+          borderRadius: 6,
+          padding: "4px 8px",
+          pointerEvents: "none",
           margin: 0,
         }}
       >
-        scroll to zoom · drag to pan · drag node to pin · double-click node to toggle pin · Enter to focus search
+        scroll zoom | drag pan | double-click pin
       </p>
 
       {/* Selected node overlay */}
