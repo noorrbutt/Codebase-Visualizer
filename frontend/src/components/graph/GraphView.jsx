@@ -10,6 +10,8 @@ export default function GraphView({
   highlightSet,
   initialSimulation,
   onSimulationChange,
+  toolbarActions,
+  toolbarToast,
 }) {
   const canvasRef = useRef(null);
   const [hiddenLanguages, setHiddenLanguages] = useState(() => new Set());
@@ -156,46 +158,35 @@ export default function GraphView({
       />
 
       <div
+        className={`graph-controls-panel${selectedNode ? " has-selection" : ""}`}
         style={{
           position: "absolute",
-          zIndex: 2,
+          zIndex: 5,
           top: 12,
           right: 12,
           display: "flex",
+          flexDirection: "column",
+          alignItems: "flex-end",
           gap: 6,
+          maxWidth: "calc(100% - 24px)",
         }}
       >
-        <select
-          aria-label="Color nodes by"
-          value={colorBy}
-          onChange={(event) => setColorBy(event.target.value)}
+        <div
+          className="graph-controls-row"
           style={{
-            padding: "6px 8px",
-            border: "1px solid var(--border)",
-            borderRadius: 7,
-            background: "var(--surface)",
-            color: "var(--fg)",
-            fontFamily: "'DM Sans', sans-serif",
-            fontSize: 12,
-            boxShadow: "var(--shadow-md)",
+            display: "flex",
+            flexWrap: "wrap",
+            justifyContent: "flex-end",
+            gap: 6,
+            maxWidth: "100%",
           }}
         >
-          <option value="language">Language</option>
-          <option value="folder">Folder</option>
-        </select>
-        {[
-          { label: "Zoom in", text: "+", onClick: () => zoomBy(1.2) },
-          { label: "Zoom out", text: "-", onClick: () => zoomBy(1 / 1.2) },
-          { label: "Fit graph to view", text: "Fit", onClick: fit },
-          { label: "Reset layout", text: "Reset", onClick: resetLayout },
-        ].map((control) => (
-          <button
-            key={control.label}
-            type="button"
-            aria-label={control.label}
-            onClick={control.onClick}
+          <select
+            aria-label="Color nodes by"
+            value={colorBy}
+            onChange={(event) => setColorBy(event.target.value)}
             style={{
-              padding: "6px 9px",
+              padding: "6px 8px",
               border: "1px solid var(--border)",
               borderRadius: 7,
               background: "var(--surface)",
@@ -203,12 +194,40 @@ export default function GraphView({
               fontFamily: "'DM Sans', sans-serif",
               fontSize: 12,
               boxShadow: "var(--shadow-md)",
-              cursor: "pointer",
             }}
           >
-            {control.text}
-          </button>
-        ))}
+            <option value="language">Language</option>
+            <option value="folder">Folder</option>
+          </select>
+          {[
+            { label: "Zoom in", text: "+", onClick: () => zoomBy(1.2) },
+            { label: "Zoom out", text: "-", onClick: () => zoomBy(1 / 1.2) },
+            { label: "Fit graph to view", text: "Fit", onClick: fit },
+            { label: "Reset layout", text: "Reset", onClick: resetLayout },
+          ].map((control) => (
+            <button
+              key={control.label}
+              type="button"
+              aria-label={control.label}
+              onClick={control.onClick}
+              style={{
+                padding: "6px 9px",
+                border: "1px solid var(--border)",
+                borderRadius: 7,
+                background: "var(--surface)",
+                color: "var(--fg)",
+                fontFamily: "'DM Sans', sans-serif",
+                fontSize: 12,
+                boxShadow: "var(--shadow-md)",
+                cursor: "pointer",
+              }}
+            >
+              {control.text}
+            </button>
+          ))}
+          {toolbarActions}
+        </div>
+        {toolbarToast}
       </div>
 
       {/* Language visibility */}
@@ -297,7 +316,7 @@ export default function GraphView({
           className="graph-selected-node"
           style={{
             position: "absolute",
-            top: 12,
+            top: 100,
             left: "50%",
             transform: "translateX(-50%)",
             background: "var(--surface)",

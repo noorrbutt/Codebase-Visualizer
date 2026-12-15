@@ -848,8 +848,6 @@ export default function App() {
         .dashboard-bottom-grid { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
         .dashboard-graph-layout { min-width: 0; }
         .dashboard-detail-panel { min-width: 0; }
-        .graph-export-actions { right: 12px !important; }
-        .graph-export-toast { right: 12px !important; }
         @media (max-width: 800px) {
           .dashboard-header { height: auto !important; min-height: 52px; flex-wrap: wrap; padding: 8px 12px !important; }
           .dashboard-header-brand { flex: 1 1 60%; }
@@ -859,11 +857,9 @@ export default function App() {
           .dashboard-graph-layout .dashboard-detail-panel { flex: 0 0 40%; width: 100% !important; height: auto; border-left: 0 !important; border-top: 1px solid var(--border); }
           .dashboard-file-list { flex: 1 1 50%; min-height: 0; height: auto !important; }
           .dashboard-files-layout .dashboard-detail-panel { flex: 1 1 50%; width: 100% !important; height: auto; border-left: 0 !important; border-top: 1px solid var(--border); }
-          .dashboard-graph-layout .graph-export-actions { top: 60px !important; }
-          .dashboard-graph-layout .graph-export-toast { top: 100px !important; }
-          .dashboard-graph-layout .graph-export-actions.has-selection { top: 150px !important; }
-          .dashboard-graph-layout .graph-export-toast.has-selection { top: 190px !important; }
-          .graph-selected-node { top: 102px !important; max-width: calc(100% - 24px); }
+          .dashboard-graph-layout .graph-controls-panel { top: 56px !important; left: 12px; right: 12px; max-width: none !important; }
+          .dashboard-graph-layout .graph-controls-panel.has-selection { top: 96px !important; }
+          .graph-selected-node { top: auto !important; right: 12px; bottom: 60px; left: auto !important; transform: none !important; max-width: calc(100% - 24px); }
         }
         @media (max-width: 480px) {
           .dashboard-overview { padding: 12px !important; }

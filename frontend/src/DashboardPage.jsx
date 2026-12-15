@@ -835,17 +835,35 @@ export default function DashboardPage({
             highlightSet={highlightSet}
             initialSimulation={initialSimulation}
             onSimulationChange={saveGraphSimulation}
+            toolbarActions={
+              <div className="graph-export-actions" style={{ display: "flex", gap: 6 }}>
+                <button type="button" onClick={() => notifyExport(() => exportGraphPng(document.getElementById("dependency-graph-canvas"), exportFilename), "PNG exported.")} style={exportButtonStyle}>PNG</button>
+                <button type="button" onClick={() => notifyExport(() => exportGraphJson({ id: data.id, owner: data.owner, name: data.repo_name }, data.nodes, data.edges, exportFilename), "JSON exported.")} style={exportButtonStyle}>JSON</button>
+                <button type="button" onClick={() => notifyExport(() => copyMermaidGraph(data.nodes, data.edges), "Mermaid copied to clipboard.")} style={exportButtonStyle}>Copy Mermaid</button>
+              </div>
+            }
+            toolbarToast={exportToast && (
+              <p
+                className="graph-export-toast"
+                role={exportToastError ? "alert" : "status"}
+                aria-live={exportToastError ? "assertive" : "polite"}
+                style={{
+                  margin: 0,
+                  padding: "7px 10px",
+                  border: "1px solid var(--border)",
+                  borderRadius: 6,
+                  background: "var(--surface)",
+                  color: "var(--fg)",
+                  boxShadow: "var(--shadow-md)",
+                  fontFamily: "'DM Sans', sans-serif",
+                  fontSize: 12,
+                  maxWidth: "100%",
+                }}
+              >
+                {exportToast}
+              </p>
+            )}
           />
-          <div className={`graph-export-actions${selectedNode ? " has-selection" : ""}`} style={{ position: "absolute", zIndex: 5, top: 12, right: selectedNode ? 332 : 12, display: "flex", gap: 6 }}>
-            <button type="button" onClick={() => notifyExport(() => exportGraphPng(document.getElementById("dependency-graph-canvas"), exportFilename), "PNG exported.")} style={exportButtonStyle}>PNG</button>
-            <button type="button" onClick={() => notifyExport(() => exportGraphJson({ id: data.id, owner: data.owner, name: data.repo_name }, data.nodes, data.edges, exportFilename), "JSON exported.")} style={exportButtonStyle}>JSON</button>
-            <button type="button" onClick={() => notifyExport(() => copyMermaidGraph(data.nodes, data.edges), "Mermaid copied to clipboard.")} style={exportButtonStyle}>Copy Mermaid</button>
-          </div>
-          {exportToast && (
-            <p className={`graph-export-toast${selectedNode ? " has-selection" : ""}`} role={exportToastError ? "alert" : "status"} aria-live={exportToastError ? "assertive" : "polite"} style={{ position: "absolute", zIndex: 6, top: 52, right: selectedNode ? 332 : 12, margin: 0, padding: "7px 10px", border: "1px solid var(--border)", borderRadius: 6, background: "var(--surface)", color: "var(--fg)", boxShadow: "var(--shadow-md)", fontFamily: "'DM Sans', sans-serif", fontSize: 12 }}>
-              {exportToast}
-            </p>
-          )}
           <NodeDetail
             key={selectedNode?.id}
             node={selectedNode}
