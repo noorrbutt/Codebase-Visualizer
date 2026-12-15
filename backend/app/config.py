@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     DATABASE_URL: str = f"sqlite:///{_default_db_path.as_posix()}"
     GITHUB_TOKEN: str | None = None
     REDIS_URL: str = "redis://localhost:6379/0"
+    REDIS_REQUIRED: bool = True
     APP_ENV: str = "development"
     LOG_LEVEL: str = "INFO"
     # NoDecode stops pydantic-settings from parsing the env value as JSON first, so both

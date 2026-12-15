@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -80,7 +81,13 @@ async def lifespan(app: FastAPI):
     logger.info("Startup assumes Alembic migrations have already been applied; run `alembic upgrade head` before starting the app")
     initialize_repo_analysis_concurrency_gate()
     logger.info("Database schema managed by Alembic; application startup continues")
-    await resume_pending_repo_analyses()
+    try:
+        await resume_pending_repo_analyses()
+    except RedisError:
+        if settings.APP_ENV == "production" or settings.REDIS_REQUIRED:
+            raise
+        redis_host = urlsplit(settings.REDIS_URL).hostname or "unknown"
+        logger.warning("Redis unreachable at {} - skipped startup reclaim", redis_host)
     yield
 
 
