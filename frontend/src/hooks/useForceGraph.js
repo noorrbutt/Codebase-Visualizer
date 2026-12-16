@@ -88,6 +88,7 @@ export function useForceGraph(
   );
   const animRef = useRef(null);
   const alphaRef = useRef(0);
+  const reducedMotionRef = useRef(false);
   const restartSimulationRef = useRef(null);
   const hasAutoFittedRef = useRef(false);
   const filterSignatureRef = useRef(null);
@@ -444,6 +445,28 @@ export function useForceGraph(
   }, [draw]);
 
   useEffect(() => {
+    const motionPreference = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    if (!motionPreference) return undefined;
+
+    const updateMotionPreference = () => {
+      reducedMotionRef.current = motionPreference.matches;
+      if (motionPreference.matches) {
+        if (animRef.current !== null) cancelAnimationFrame(animRef.current);
+        animRef.current = null;
+        alphaRef.current = 0;
+        draw();
+        if (!hasAutoFittedRef.current) fit();
+      } else {
+        restartSimulationRef.current?.();
+      }
+    };
+
+    updateMotionPreference();
+    motionPreference.addEventListener("change", updateMotionPreference);
+    return () => motionPreference.removeEventListener("change", updateMotionPreference);
+  }, [draw, fit]);
+
+  useEffect(() => {
     const refreshThemeColors = () => {
       const styles = getComputedStyle(document.documentElement);
       const variables = new Set([
@@ -601,6 +624,12 @@ export function useForceGraph(
 
     const restart = () => {
       cancelFrame();
+      if (reducedMotionRef.current) {
+        alphaRef.current = 0;
+        draw();
+        if (!hasAutoFittedRef.current) fit();
+        return;
+      }
       alphaRef.current = 0.3;
       animRef.current = requestAnimationFrame(step);
     };

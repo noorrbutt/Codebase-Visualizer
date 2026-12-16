@@ -1,0 +1,105 @@
+import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useState } from "react";
+
+import GraphView from "./GraphView";
+
+vi.mock("../../hooks/useForceGraph", () => ({
+  useForceGraph: () => ({
+    onPointerDown: vi.fn(),
+    onPointerMove: vi.fn(),
+    onPointerUp: vi.fn(),
+    onWheel: vi.fn(),
+    onClick: vi.fn(),
+    onDoubleClick: vi.fn(),
+    centerNode: vi.fn(),
+    fit: vi.fn(),
+    zoomBy: vi.fn(),
+    resetLayout: vi.fn(),
+    draw: vi.fn(),
+    getSimulation: () => ({ nodes: [], signature: "" }),
+  }),
+}));
+
+const nodes = [
+  { id: 1, path: "src/a.js", language: "JavaScript" },
+  { id: 2, path: "src/b.js", language: "JavaScript" },
+];
+const edges = [{ source: "src/a.js", target: "src/b.js" }];
+
+function GraphHarness({ onOpenAsList }) {
+  const [selectedNode, setSelectedNode] = useState(nodes[0]);
+  const [detailNode, setDetailNode] = useState(null);
+
+  const selectNode = (node, { openDetails = true } = {}) => {
+    setSelectedNode(node);
+    if (openDetails) setDetailNode(node);
+  };
+
+  return (
+    <>
+      <GraphView
+        nodes={nodes}
+        edges={edges}
+        selectedNode={selectedNode}
+        onSelectNode={selectNode}
+        onOpenDetail={setDetailNode}
+        onOpenAsList={onOpenAsList}
+        onSimulationChange={vi.fn()}
+      />
+      {detailNode && (
+        <div role="region" aria-label={`${detailNode.path} details`}>
+          {detailNode.path}
+        </div>
+      )}
+    </>
+  );
+}
+
+describe("GraphView keyboard access", () => {
+  beforeEach(() => {
+    vi.stubGlobal("ResizeObserver", class {
+      observe() {}
+      disconnect() {}
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      setTransform: vi.fn(),
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("moves to a connected node with arrows and opens its detail with Enter", async () => {
+    const user = userEvent.setup();
+    render(<GraphHarness onOpenAsList={vi.fn()} />);
+    const canvas = screen.getByRole("img", { name: /Dependency graph/ });
+
+    expect(canvas.tabIndex).toBe(0);
+    canvas.focus();
+    await user.keyboard("{ArrowRight}");
+
+    expect(screen.queryByText("src/b.js, 1 incoming and 0 outgoing links")).not.toBeNull();
+    expect(screen.queryByRole("region", { name: "src/b.js details" })).toBeNull();
+
+    await user.keyboard("{Enter}");
+    expect(screen.queryByRole("region", { name: "src/b.js details" })).not.toBeNull();
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByText("No file selected")).not.toBeNull();
+  });
+
+  it("opens the files tab from the graph toolbar", async () => {
+    const user = userEvent.setup();
+    const onOpenAsList = vi.fn();
+    render(<GraphHarness onOpenAsList={onOpenAsList} />);
+
+    await user.click(screen.getByRole("button", { name: "Open as list" }));
+
+    expect(onOpenAsList).toHaveBeenCalledOnce();
+  });
+});

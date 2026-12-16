@@ -7,6 +7,8 @@ export default function GraphView({
   edges,
   selectedNode,
   onSelectNode,
+  onOpenDetail,
+  onOpenAsList,
   highlightSet,
   initialSimulation,
   onSimulationChange,
@@ -119,6 +121,62 @@ export default function GraphView({
     });
   };
 
+  const handleCanvasKeyDown = (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      onSelectNode(null);
+      return;
+    }
+
+    if (event.key === "Enter") {
+      if (!selectedNode) return;
+      event.preventDefault();
+      onOpenDetail(selectedNode);
+      return;
+    }
+
+    if (!["ArrowDown", "ArrowLeft", "ArrowRight", "ArrowUp"].includes(event.key)) {
+      return;
+    }
+    event.preventDefault();
+
+    const forward = event.key === "ArrowDown" || event.key === "ArrowRight";
+    let paths;
+    if (!selectedNode) {
+      paths = [...visiblePaths].sort();
+    } else {
+      const currentPath = selectedNode.path;
+      const neighbors = new Set();
+      edges.forEach(({ source, target }) => {
+        if (forward && source === currentPath) neighbors.add(target);
+        if (!forward && target === currentPath) neighbors.add(source);
+      });
+
+      if (!neighbors.size) {
+        edges.forEach(({ source, target }) => {
+          if (source === currentPath) neighbors.add(target);
+          if (target === currentPath) neighbors.add(source);
+        });
+      }
+      paths = [...neighbors]
+        .filter((path) => path !== currentPath && visiblePaths.has(path))
+        .sort();
+    }
+
+    const nextPath = forward ? paths[0] : paths[paths.length - 1];
+    const nextNode = nodes.find((node) => node.path === nextPath);
+    if (!nextNode) return;
+    onSelectNode(nextNode, { openDetails: false });
+    centerNode(nextNode.path);
+  };
+
+  const selectedInCount = selectedNode
+    ? edges.filter((edge) => edge.target === selectedNode.path).length
+    : 0;
+  const selectedOutCount = selectedNode
+    ? edges.filter((edge) => edge.source === selectedNode.path).length
+    : 0;
+
   return (
     <div className="dashboard-graph-canvas" style={{ flex: 1, position: "relative", overflow: "hidden", minWidth: 0 }}>
       <div style={{ position: "absolute", zIndex: 2, top: 12, left: 12, display: "flex", flexDirection: "column", gap: 8, width: "min(360px, calc(100% - 24px))" }}>
@@ -148,7 +206,10 @@ export default function GraphView({
         id="dependency-graph-canvas"
         role="img"
         aria-label={`Dependency graph: ${nodes.length} files; ${edges.length} links`}
+        aria-keyshortcuts="ArrowDown ArrowLeft ArrowRight ArrowUp Enter Escape"
+        tabIndex={0}
         style={{ width: "100%", height: "100%", cursor: "grab", display: "block", touchAction: "none" }}
+        onKeyDown={handleCanvasKeyDown}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -225,9 +286,46 @@ export default function GraphView({
               {control.text}
             </button>
           ))}
+          <button
+            type="button"
+            onClick={onOpenAsList}
+            style={{
+              padding: "6px 9px",
+              border: "1px solid var(--border)",
+              borderRadius: 7,
+              background: "var(--surface)",
+              color: "var(--fg)",
+              fontFamily: "'DM Sans', sans-serif",
+              fontSize: 12,
+              boxShadow: "var(--shadow-md)",
+              cursor: "pointer",
+            }}
+          >
+            Open as list
+          </button>
           {toolbarActions}
         </div>
         {toolbarToast}
+      </div>
+
+      <div
+        aria-atomic="true"
+        aria-live="polite"
+        style={{
+          position: "absolute",
+          width: 1,
+          height: 1,
+          padding: 0,
+          margin: -1,
+          overflow: "hidden",
+          clip: "rect(0, 0, 0, 0)",
+          whiteSpace: "nowrap",
+          border: 0,
+        }}
+      >
+        {selectedNode
+          ? `${selectedNode.path}, ${selectedInCount} incoming and ${selectedOutCount} outgoing links`
+          : "No file selected"}
       </div>
 
       {/* Language visibility */}

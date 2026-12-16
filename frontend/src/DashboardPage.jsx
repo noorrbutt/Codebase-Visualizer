@@ -267,14 +267,17 @@ export default function DashboardPage({
   reanalyzing,
   reanalysisError,
 }) {
+  const requestedFile = new URLSearchParams(window.location.search).get("file");
   const [activeTab, setActiveTab] = useState(() => {
     const requestedTab = new URLSearchParams(window.location.search).get("tab");
     return TABS.some((tab) => tab.id === requestedTab) ? requestedTab : "overview";
   });
   const [selectedNode, setSelectedNode] = useState(() => {
-    const requestedFile = new URLSearchParams(window.location.search).get("file");
     return data.nodes.find((node) => node.path === requestedFile) || null;
   });
+  const [detailOpen, setDetailOpen] = useState(() =>
+    data.nodes.some((node) => node.path === requestedFile),
+  );
   const [highlightSet, setHighlightSet] = useState(null);
   const [analysisCache, setAnalysisCache] = useState({});
   const [copyLinkMessage, setCopyLinkMessage] = useState("");
@@ -317,8 +320,9 @@ export default function DashboardPage({
       `https://github.com/${encodeURIComponent(data.owner)}/${encodeURIComponent(data.repo_name)}/tree/${ref}/${path}`,
     );
   };
-  const selectNode = (node) => {
+  const selectNode = (node, { openDetails = true } = {}) => {
     setSelectedNode(node);
+    setDetailOpen(Boolean(node) && openDetails);
     setHighlightSet(null);
   };
   const selectMetricNode = (path) => {
@@ -841,6 +845,8 @@ export default function DashboardPage({
             edges={data.edges}
             selectedNode={selectedNode}
             onSelectNode={selectNode}
+            onOpenDetail={() => setDetailOpen(true)}
+            onOpenAsList={() => setActiveTab("files")}
             highlightSet={highlightSet}
             initialSimulation={initialSimulation}
             onSimulationChange={saveGraphSimulation}
@@ -875,7 +881,7 @@ export default function DashboardPage({
           />
           <NodeDetail
             key={selectedNode?.id}
-            node={selectedNode}
+            node={detailOpen ? selectedNode : null}
             edges={data.edges}
             repoId={data.id}
             repoOwner={data.owner}
@@ -903,7 +909,7 @@ export default function DashboardPage({
           />
           <NodeDetail
             key={selectedNode?.id}
-            node={selectedNode}
+            node={detailOpen ? selectedNode : null}
             edges={data.edges}
             repoId={data.id}
             repoOwner={data.owner}
