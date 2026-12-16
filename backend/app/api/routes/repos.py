@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import threading
 import uuid
@@ -10,7 +11,7 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 
 import requests
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from redis.exceptions import RedisError
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
@@ -83,6 +84,42 @@ async def _enforce_repo_read_limit(request: Request) -> None:
     client_ip = IPRateLimiter.resolve_client_ip(request)
     if not await asyncio.to_thread(repo_read_rate_limiter.allow, client_ip):
         raise HTTPException(status_code=429, detail="Rate limit exceeded for repository reads")
+
+
+def _build_repo_etag(repo: Repository) -> str:
+    payload = json.dumps(
+        [
+            repo.id,
+            repo.commit_sha,
+            repo.updated_at.isoformat() if repo.updated_at else None,
+        ],
+        separators=(",", ":"),
+    )
+    return f'"{hashlib.sha256(payload.encode()).hexdigest()}"'
+
+
+def _if_none_match_matches(header: str | None, etag: str) -> bool:
+    if not header:
+        return False
+    return any(
+        candidate == "*" or candidate.removeprefix("W/") == etag
+        for candidate in (tag.strip() for tag in header.split(","))
+    )
+
+
+def _repo_not_modified(
+    repo: Repository,
+    request: Request,
+    response: Response,
+) -> Response | None:
+    if repo.status != "ready":
+        return None
+
+    etag = _build_repo_etag(repo)
+    response.headers["ETag"] = etag
+    if _if_none_match_matches(request.headers.get("if-none-match"), etag):
+        return Response(status_code=304, headers={"ETag": etag})
+    return None
 
 
 # Both structures below are Redis-backed (see app/services/coordination.py) so
@@ -1658,7 +1695,13 @@ def list_repos(
     response_model=AnalyzeResponse,
     dependencies=[Depends(_enforce_repo_read_limit)],
 )
-def get_repo_by_name(owner: str, repo: str, db: Session = Depends(get_db)) -> AnalyzeResponse:
+def get_repo_by_name(
+    owner: str,
+    repo: str,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> AnalyzeResponse | Response:
     record = (
         db.query(Repository)
         .filter(
@@ -1669,6 +1712,9 @@ def get_repo_by_name(owner: str, repo: str, db: Session = Depends(get_db)) -> An
     )
     if record is None:
         raise HTTPException(status_code=404, detail="Repository not found")
+    not_modified = _repo_not_modified(record, request, response)
+    if not_modified is not None:
+        return not_modified
 
     nodes = db.query(FileNode).filter(FileNode.repo_id == record.id).all()
     edges = db.query(FileEdgeModel).filter(FileEdgeModel.repo_id == record.id).all()
@@ -1709,10 +1755,18 @@ def get_repo_by_name(owner: str, repo: str, db: Session = Depends(get_db)) -> An
     response_model=AnalyzeResponse,
     dependencies=[Depends(_enforce_repo_read_limit)],
 )
-def get_repo(repo_id: int, db: Session = Depends(get_db)) -> AnalyzeResponse:
+def get_repo(
+    repo_id: int,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> AnalyzeResponse | Response:
     repo = db.query(Repository).filter(Repository.id == repo_id).first()
     if repo is None:
         raise HTTPException(status_code=404, detail="Repository not found")
+    not_modified = _repo_not_modified(repo, request, response)
+    if not_modified is not None:
+        return not_modified
 
     nodes = db.query(FileNode).filter(FileNode.repo_id == repo_id).all()
     edges = db.query(FileEdgeModel).filter(FileEdgeModel.repo_id == repo_id).all()

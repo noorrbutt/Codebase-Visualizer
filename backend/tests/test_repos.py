@@ -737,6 +737,64 @@ def test_get_repo_by_name_is_case_insensitive_and_returns_graph(client):
     ]
 
 
+@pytest.mark.parametrize("read_path", ["id", "by-name"])
+def test_ready_repo_reads_return_304_for_matching_etag(client, read_path):
+    with database_module.SessionLocal() as db:
+        repo = Repository(
+            owner="octocat",
+            repo_name="cached-read",
+            github_url="https://github.com/octocat/cached-read",
+            default_branch="main",
+            commit_sha="0123456789abcdef",
+            updated_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            status="ready",
+        )
+        db.add(repo)
+        db.commit()
+        repo_id = repo.id
+
+    url = (
+        f"/repos/{repo_id}"
+        if read_path == "id"
+        else "/repos/by-name/octocat/cached-read"
+    )
+    initial_response = client.get(url)
+
+    assert initial_response.status_code == 200
+    etag = initial_response.headers["etag"]
+
+    cached_response = client.get(url, headers={"If-None-Match": etag})
+
+    assert cached_response.status_code == 304
+    assert cached_response.headers["etag"] == etag
+    assert cached_response.content == b""
+
+
+@pytest.mark.parametrize("read_path", ["id", "by-name"])
+def test_non_ready_repo_reads_skip_etag_caching(client, read_path):
+    with database_module.SessionLocal() as db:
+        repo = Repository(
+            owner="octocat",
+            repo_name="pending-read",
+            github_url="https://github.com/octocat/pending-read",
+            default_branch="main",
+            status="parsing",
+        )
+        db.add(repo)
+        db.commit()
+        repo_id = repo.id
+
+    url = (
+        f"/repos/{repo_id}"
+        if read_path == "id"
+        else "/repos/by-name/octocat/pending-read"
+    )
+    response = client.get(url, headers={"If-None-Match": "*"})
+
+    assert response.status_code == 200
+    assert "etag" not in response.headers
+
+
 def test_get_repo_by_name_returns_404_when_missing(client):
     response = client.get(
         "/repos/by-name/octocat/missing",
