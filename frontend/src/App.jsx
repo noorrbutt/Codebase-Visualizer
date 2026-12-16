@@ -1,11 +1,12 @@
-import { useState, useEffect, useRef } from "react";
-import DashboardPage from "./DashboardPage";
+import { lazy, Suspense, useState, useEffect, useRef } from "react";
 import { getLangColor } from "./utils/lang";
 import { apiFetch } from "./utils/api";
 import { pollRepoStatus } from "./utils/poll";
 import { errorMessage, normalizeRepoInput } from "./utils/repoInput";
 import { readRecentRepos, rememberRecentRepo } from "./utils/recentRepos";
 import { apiFetchWithTurnstile } from "./utils/turnstile";
+
+const DashboardPage = lazy(() => import("./DashboardPage"));
 
 function getRepoPath(owner, repo) {
   return `/r/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
@@ -895,15 +896,27 @@ export default function App() {
         </div>
       )}
       {view === "dashboard" && data && (
-        <DashboardPage
-          data={data}
-          onReset={reset}
-          aiEnabled={aiEnabled}
-          onReanalyze={reanalyze}
-          onAnalyzeFolder={analyze}
-          reanalyzing={reanalyzing}
-          reanalysisError={reanalysisError}
-        />
+        <Suspense
+          fallback={
+            <LoadingPage
+              repoName={`${data.owner}/${data.repo_name}`}
+              stage="fetching"
+              progressDone={0}
+              progressTotal={0}
+              serverResponded
+            />
+          }
+        >
+          <DashboardPage
+            data={data}
+            onReset={reset}
+            aiEnabled={aiEnabled}
+            onReanalyze={reanalyze}
+            onAnalyzeFolder={analyze}
+            reanalyzing={reanalyzing}
+            reanalysisError={reanalysisError}
+          />
+        </Suspense>
       )}
       {view === "error" && (
         <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "2rem", background: "var(--bg)", textAlign: "center" }}>

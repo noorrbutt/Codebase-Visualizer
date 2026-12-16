@@ -1,15 +1,32 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import LangDonut from "./components/charts/LangDonut";
-import ComplexityChart from "./components/charts/ComplexityChart";
-import ConnectionsChart from "./components/charts/ConnectionsChart";
-import TopFiles from "./components/charts/TopFiles";
-import FileRoles from "./components/charts/FileRoles";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import GraphView from "./components/graph/GraphView";
 import FileListPanel from "./components/panels/FileListPanel";
 import NodeDetail from "./components/panels/NodeDetail";
 import { copyMermaidGraph, exportGraphJson, exportGraphPng } from "./utils/export";
 import { formatRelativeTime, parseApiDate } from "./utils/date";
 import { getTopDirectoriesByFileCount } from "./utils/repoInput";
+
+const LangDonut = lazy(() => import("./components/charts/LangDonut"));
+const ComplexityChart = lazy(() => import("./components/charts/ComplexityChart"));
+const ConnectionsChart = lazy(() => import("./components/charts/ConnectionsChart"));
+const TopFiles = lazy(() => import("./components/charts/TopFiles"));
+const FileRoles = lazy(() => import("./components/charts/FileRoles"));
+
+function ChartLoadingFallback() {
+  return (
+    <div
+      aria-hidden="true"
+      style={{
+        color: "var(--muted)",
+        fontFamily: "'DM Mono', monospace",
+        fontSize: 12,
+        textAlign: "center",
+      }}
+    >
+      Loading chart…
+    </div>
+  );
+}
 
 function StatCard({ label, value, sub, icon, tint }) {
   return (
@@ -777,13 +794,19 @@ export default function DashboardPage({
             className="dashboard-chart-grid"
           >
             <ChartCard title="Languages">
-              <LangDonut nodes={data.nodes} />
+              <Suspense fallback={<ChartLoadingFallback />}>
+                <LangDonut nodes={data.nodes} />
+              </Suspense>
             </ChartCard>
             <ChartCard title="Complexity">
-              <ComplexityChart nodes={data.nodes} />
+              <Suspense fallback={<ChartLoadingFallback />}>
+                <ComplexityChart nodes={data.nodes} />
+              </Suspense>
             </ChartCard>
             <ChartCard title="Connections distribution">
-              <ConnectionsChart nodes={data.nodes} edges={data.edges} />
+              <Suspense fallback={<ChartLoadingFallback />}>
+                <ConnectionsChart nodes={data.nodes} edges={data.edges} />
+              </Suspense>
             </ChartCard>
           </div>
 
@@ -796,10 +819,14 @@ export default function DashboardPage({
           {/* Bottom row */}
           <div className="dashboard-bottom-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12 }}>
             <ChartCard title="Most connected files">
-              <TopFiles nodes={data.nodes} edges={data.edges} />
+              <Suspense fallback={<ChartLoadingFallback />}>
+                <TopFiles nodes={data.nodes} edges={data.edges} />
+              </Suspense>
             </ChartCard>
             <ChartCard title="File roles">
-              <FileRoles nodes={data.nodes} />
+              <Suspense fallback={<ChartLoadingFallback />}>
+                <FileRoles nodes={data.nodes} />
+              </Suspense>
             </ChartCard>
           </div>
         </div>
