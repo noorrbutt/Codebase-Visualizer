@@ -1910,6 +1910,103 @@ def test_repo_analysis_timeout_stores_timeout_message(client, monkeypatch):
         assert repo.error_message == "Analysis timed out"
 
 
+@pytest.mark.parametrize("use_redis_flag", [False, True])
+def test_cancel_running_repo_analysis_releases_slot(
+    client, monkeypatch, use_redis_flag
+):
+    task_started = threading.Event()
+    released_tokens = []
+
+    async def blocked_analysis(*args, cancel_event=None, **kwargs):
+        assert cancel_event is not None
+        task_started.set()
+        await asyncio.to_thread(cancel_event.wait)
+        raise repos_module._AnalysisCancelled
+
+    async def release_slot(token):
+        released_tokens.append(token)
+
+    with database_module.SessionLocal() as db:
+        repo = Repository(
+            owner="octocat",
+            repo_name="cancel-me",
+            github_url="https://github.com/octocat/cancel-me",
+            default_branch="main",
+            status="parsing",
+        )
+        db.add(repo)
+        db.commit()
+        repo_id = repo.id
+
+    monkeypatch.setattr(repos_module, "_build_repo_analysis", blocked_analysis)
+    monkeypatch.setattr(repos_module, "release_repo_analysis_slot", release_slot)
+    worker = threading.Thread(
+        target=lambda: asyncio.run(
+            repos_module._build_repo_analysis_with_timeout(
+                repo_id,
+                "octocat",
+                "cancel-me",
+                "https://github.com/octocat/cancel-me",
+                "main",
+                "slot-token",
+            )
+        )
+    )
+    worker.start()
+    assert task_started.wait(2)
+
+    if use_redis_flag:
+        with repos_module._repo_cancel_events_lock:
+            repos_module._repo_cancel_events.pop(repo_id)
+
+    response = client.post(
+        f"/repos/{repo_id}/cancel",
+        headers={"X-API-Key": "test-api-key"},
+    )
+    worker.join(5)
+
+    assert not worker.is_alive()
+    assert response.status_code == 200
+    assert response.json() == {"status": "cancelling"}
+    assert released_tokens == ["slot-token"]
+    assert repo_id not in repos_module._repo_cancel_events
+    with database_module.SessionLocal() as db:
+        repo = db.get(Repository, repo_id)
+        assert repo is not None
+        assert repo.status == "failed"
+        assert repo.error_message == "Analysis cancelled"
+
+
+def test_cancel_missing_repo_returns_not_found(client):
+    response = client.post(
+        "/repos/999/cancel",
+        headers={"X-API-Key": "test-api-key"},
+    )
+
+    assert response.status_code == 404
+
+
+def test_cancel_ready_repo_returns_conflict(client):
+    with database_module.SessionLocal() as db:
+        repo = Repository(
+            owner="octocat",
+            repo_name="already-ready",
+            github_url="https://github.com/octocat/already-ready",
+            default_branch="main",
+            status="ready",
+        )
+        db.add(repo)
+        db.commit()
+        repo_id = repo.id
+
+    response = client.post(
+        f"/repos/{repo_id}/cancel",
+        headers={"X-API-Key": "test-api-key"},
+    )
+
+    assert response.status_code == 409
+
+
 def test_repo_analysis_summary_runs_after_analysis_timeout_budget(client, monkeypatch):
     async def acquire_slot():
         return "slot-token"

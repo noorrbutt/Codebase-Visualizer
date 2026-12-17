@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import threading
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -128,6 +129,67 @@ def _repo_not_modified(
 repo_analysis_concurrency_gate: RedisConcurrencyGate | None = None
 repo_lock_manager = RedisMutex(key_prefix="repo_lock", ttl_seconds=settings.RECLAIM_LOCK_AFTER_SECONDS)
 _bg_tasks: set[asyncio.Task[None]] = set()
+_repo_cancel_events: dict[int, threading.Event] = {}
+_repo_cancel_events_lock = threading.Lock()
+_pending_repo_cancellations: dict[int, float] = {}
+_REPO_CANCEL_TTL_SECONDS = 300
+
+
+def _repo_cancel_key(repo_id: int) -> str:
+    return f"cancel:{repo_id}"
+
+
+def _repo_cancel_requested_sync(repo_id: int) -> bool:
+    with _repo_cancel_events_lock:
+        expires_at = _pending_repo_cancellations.get(repo_id)
+        if expires_at is not None:
+            if expires_at > time.monotonic():
+                return True
+            _pending_repo_cancellations.pop(repo_id, None)
+
+    return bool(repo_lock_manager._client().get(_repo_cancel_key(repo_id)))
+
+
+def _clear_repo_cancel_flag_sync(repo_id: int) -> None:
+    repo_lock_manager._client().delete(_repo_cancel_key(repo_id))
+
+
+def _set_repo_cancel_flag_sync(repo_id: int) -> None:
+    repo_lock_manager._client().set(
+        _repo_cancel_key(repo_id),
+        "1",
+        ex=_REPO_CANCEL_TTL_SECONDS,
+    )
+
+
+async def _watch_repo_cancellation(
+    repo_id: int, cancel_event: threading.Event
+) -> None:
+    redis_warning_logged = False
+    while not cancel_event.is_set():
+        try:
+            if await asyncio.to_thread(_repo_cancel_requested_sync, repo_id):
+                cancel_event.set()
+                return
+        except RedisError as exc:
+            if not redis_warning_logged:
+                logger.warning(
+                    "Could not check Redis cancellation flag for repo {}: {}",
+                    repo_id,
+                    exc,
+                )
+                redis_warning_logged = True
+        await asyncio.sleep(0.1)
+
+
+def _raise_if_analysis_cancelled(cancel_event: threading.Event | None) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise _AnalysisCancelled
+
+
+async def _wait_for_analysis_cancel(cancel_event: threading.Event) -> None:
+    while not cancel_event.is_set():
+        await asyncio.sleep(0.1)
 
 
 def _build_repo_key(
@@ -156,6 +218,15 @@ class _RepoAnalysisSummaryContext:
     readme_excerpt: str | None
     manifest_excerpt: str | None
     top_files: list[str]
+    node_records: list[FileNode] | None = None
+    edges: list[FileEdge] | None = None
+    discovered_files: int | None = None
+    truncated: bool = False
+    skipped_files: int | None = None
+
+
+class _AnalysisCancelled(Exception):
+    pass
 
 
 def _track_background_task(task: asyncio.Task[None]) -> None:
@@ -880,12 +951,14 @@ def _persist_repo_analysis_files(
     discovered_files: int | None = None,
     truncated: bool = False,
     skipped_files: int | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> bool:
     db = SessionLocal()
     try:
         repo = db.get(Repository, repo_id)
         if repo is None:
             return False
+        _raise_if_analysis_cancelled(cancel_event)
 
         existing_nodes = (
             db.query(FileNode)
@@ -923,6 +996,7 @@ def _persist_repo_analysis_files(
                     node.analyzed_at,
                 ) = previous[2:]
 
+        _raise_if_analysis_cancelled(cancel_event)
         db.query(FileEdgeModel).filter(FileEdgeModel.repo_id == repo.id).delete()
         db.query(FileNode).filter(FileNode.repo_id == repo.id).delete()
 
@@ -1108,6 +1182,7 @@ async def _build_repo_analysis(
     defer_summary: bool = False,
 ) -> _RepoAnalysisSummaryContext | None:
     try:
+        _raise_if_analysis_cancelled(cancel_event)
         logger.info("Starting background analysis for repo {}", repo_id)
         await asyncio.to_thread(_set_repo_analysis_stage, repo_id, "fetching")
         commit_sha = await asyncio.to_thread(
@@ -1127,6 +1202,7 @@ async def _build_repo_analysis(
                 path_prefix=path_prefix,
             )
         file_paths = [item["path"] for item in tree_items]
+        _raise_if_analysis_cancelled(cancel_event)
         discovered_files = getattr(tree_items, "discovered_files", len(tree_items))
         tree_truncated = getattr(tree_items, "truncated", False)
         await asyncio.to_thread(_update_repo_fetch_progress, repo_id, 0, len(file_paths))
@@ -1168,6 +1244,7 @@ async def _build_repo_analysis(
                 cancel_event=cancel_event,
                 progress_callback=update_fetch_progress,
             )
+        _raise_if_analysis_cancelled(cancel_event)
         if len(failed_paths) * 10 > len(file_paths):
             await asyncio.to_thread(
                 _mark_repo_analysis_failed,
@@ -1183,6 +1260,7 @@ async def _build_repo_analysis(
         blob_sha_by_path = {item["path"]: item.get("sha") for item in tree_items}
 
         for path, content in contents.items():
+            _raise_if_analysis_cancelled(cancel_event)
             try:
                 result = code_parser.parse(path, content)
             except Exception as exc:
@@ -1209,6 +1287,7 @@ async def _build_repo_analysis(
             )
             return
 
+        _raise_if_analysis_cancelled(cancel_event)
         typescript_config = await asyncio.to_thread(
             github_service.get_typescript_config, owner, repo_name, commit_sha
         )
@@ -1233,17 +1312,7 @@ async def _build_repo_analysis(
         manifest_excerpt = await asyncio.to_thread(
             _fetch_manifest_excerpt, owner, repo_name, commit_sha
         )
-        persisted = await asyncio.to_thread(
-            _persist_repo_analysis_files,
-            repo_id,
-            node_records,
-            edges,
-            discovered_files,
-            tree_truncated,
-            len(failed_paths),
-        )
-        if not persisted:
-            return
+        _raise_if_analysis_cancelled(cancel_event)
 
         summary_context = _RepoAnalysisSummaryContext(
             repo_name=repo_name,
@@ -1252,11 +1321,21 @@ async def _build_repo_analysis(
             readme_excerpt=readme_excerpt,
             manifest_excerpt=manifest_excerpt,
             top_files=top_files,
+            node_records=node_records,
+            edges=edges,
+            discovered_files=discovered_files,
+            truncated=tree_truncated,
+            skipped_files=len(failed_paths),
         )
         if defer_summary:
             return summary_context
 
-        await _complete_repo_analysis_summary(repo_id, summary_context)
+        await _complete_repo_analysis_summary(repo_id, summary_context, cancel_event)
+    except _AnalysisCancelled:
+        logger.info("Repository analysis cancelled for repo {}", repo_id)
+        await asyncio.to_thread(
+            _mark_repo_analysis_failed, repo_id, "Analysis cancelled"
+        )
     except Exception as exc:
         logger.error("Background repo analysis failed for repo {}: {}", repo_id, exc)
         await asyncio.to_thread(
@@ -1268,23 +1347,50 @@ async def _build_repo_analysis(
 
 
 async def _complete_repo_analysis_summary(
-    repo_id: int, context: _RepoAnalysisSummaryContext
+    repo_id: int,
+    context: _RepoAnalysisSummaryContext,
+    cancel_event: threading.Event | None = None,
 ) -> None:
+    if cancel_event is None:
+        with _repo_cancel_events_lock:
+            cancel_event = _repo_cancel_events.get(repo_id)
+    _raise_if_analysis_cancelled(cancel_event)
     await asyncio.to_thread(_set_repo_analysis_stage, repo_id, "summarizing")
     summary = None
-    try:
-        summary = await asyncio.wait_for(
-            asyncio.to_thread(
-                ai_service.generate_repo_summary,
-                context.repo_name,
-                context.file_paths,
-                client_ip=context.client_ip,
-                readme_excerpt=context.readme_excerpt,
-                manifest_excerpt=context.manifest_excerpt,
-                top_files=context.top_files,
-            ),
-            timeout=20,
+    summary_task = asyncio.create_task(
+        asyncio.to_thread(
+            ai_service.generate_repo_summary,
+            context.repo_name,
+            context.file_paths,
+            client_ip=context.client_ip,
+            readme_excerpt=context.readme_excerpt,
+            manifest_excerpt=context.manifest_excerpt,
+            top_files=context.top_files,
         )
+    )
+    cancellation_task = (
+        asyncio.create_task(_wait_for_analysis_cancel(cancel_event))
+        if cancel_event is not None
+        else None
+    )
+    try:
+        waiting_tasks = {summary_task}
+        if cancellation_task is not None:
+            waiting_tasks.add(cancellation_task)
+        done, _ = await asyncio.wait(
+            waiting_tasks,
+            timeout=20,
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        if cancel_event is not None and cancel_event.is_set():
+            summary_task.cancel()
+            raise _AnalysisCancelled
+        if summary_task not in done:
+            summary_task.cancel()
+            raise asyncio.TimeoutError
+        summary = summary_task.result()
+    except _AnalysisCancelled:
+        raise
     except Exception as exc:
         logger.warning(
             "AI summary unavailable for repo {}: {}",
@@ -1292,6 +1398,24 @@ async def _complete_repo_analysis_summary(
             exc,
         )
         logger.info("Background repo analysis completed without AI summary for repo {}", repo_id)
+    finally:
+        if cancellation_task is not None:
+            cancellation_task.cancel()
+
+    _raise_if_analysis_cancelled(cancel_event)
+    if context.node_records is not None and context.edges is not None:
+        persisted = await asyncio.to_thread(
+            _persist_repo_analysis_files,
+            repo_id,
+            context.node_records,
+            context.edges,
+            context.discovered_files,
+            context.truncated,
+            context.skipped_files,
+            cancel_event,
+        )
+        if not persisted:
+            return
 
     await asyncio.to_thread(
         _update_repo_analysis_state, repo_id, "ready", summary, True
@@ -1311,6 +1435,14 @@ async def _build_repo_analysis_with_timeout(
     client_ip: str | None = None,
 ) -> None:
     cancel_event = threading.Event()
+    with _repo_cancel_events_lock:
+        _repo_cancel_events[repo_id] = cancel_event
+        pending_expiry = _pending_repo_cancellations.pop(repo_id, None)
+    if pending_expiry is not None and pending_expiry > time.monotonic():
+        cancel_event.set()
+    cancellation_watcher = asyncio.create_task(
+        _watch_repo_cancellation(repo_id, cancel_event)
+    )
     try:
         # Lifecycle order must remain stable across both coordination layers:
         #   1) repo lock row is claimed in analyze_repo() before the background task is queued
@@ -1343,6 +1475,10 @@ async def _build_repo_analysis_with_timeout(
         )
         if summary_context is not None:
             await _complete_repo_analysis_summary(repo_id, summary_context)
+    except _AnalysisCancelled:
+        await asyncio.to_thread(
+            _mark_repo_analysis_failed, repo_id, "Analysis cancelled"
+        )
     except asyncio.TimeoutError:
         cancel_event.set()
         await asyncio.to_thread(
@@ -1356,6 +1492,23 @@ async def _build_repo_analysis_with_timeout(
             _analysis_error_message(exc),
         )
     finally:
+        cancellation_watcher.cancel()
+        try:
+            await cancellation_watcher
+        except asyncio.CancelledError:
+            pass
+        with _repo_cancel_events_lock:
+            if _repo_cancel_events.get(repo_id) is cancel_event:
+                _repo_cancel_events.pop(repo_id, None)
+            _pending_repo_cancellations.pop(repo_id, None)
+        try:
+            await asyncio.to_thread(_clear_repo_cancel_flag_sync, repo_id)
+        except RedisError as exc:
+            logger.warning(
+                "Failed to clear Redis cancellation flag for repo {}: {}",
+                repo_id,
+                exc,
+            )
         if slot_token is not None:
             await release_repo_analysis_slot(slot_token)
 
@@ -1651,6 +1804,50 @@ def get_repo_status(
         "progress_done": repo.progress_done,
         "progress_total": repo.progress_total,
     }
+
+
+@router.post(
+    "/{repo_id}/cancel",
+    dependencies=[Depends(_enforce_repo_read_limit), Depends(_require_api_key)],
+)
+async def cancel_repo_analysis(
+    repo_id: int,
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    repo = db.query(Repository).filter(Repository.id == repo_id).first()
+    if repo is None:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    if repo.status != "parsing":
+        raise HTTPException(
+            status_code=409,
+            detail="Repository analysis is not running",
+        )
+
+    with _repo_cancel_events_lock:
+        cancel_event = _repo_cancel_events.get(repo_id)
+        if cancel_event is not None:
+            cancel_event.set()
+            return {"status": "cancelling"}
+
+    try:
+        await asyncio.to_thread(_set_repo_cancel_flag_sync, repo_id)
+    except RedisError as exc:
+        if settings.APP_ENV == "production" or settings.REDIS_REQUIRED:
+            raise HTTPException(
+                status_code=503,
+                detail="Cancellation service unavailable",
+            ) from exc
+
+        logger.warning(
+            "Redis unavailable while cancelling repo {}; using in-process cancellation",
+            repo_id,
+        )
+        with _repo_cancel_events_lock:
+            _pending_repo_cancellations[repo_id] = (
+                time.monotonic() + _REPO_CANCEL_TTL_SECONDS
+            )
+
+    return {"status": "cancelling"}
 
 
 @router.get(
