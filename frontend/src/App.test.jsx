@@ -3,15 +3,19 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import App from "./App";
-import { apiFetch } from "./utils/api";
+import { apiFetch, cancelAnalysis } from "./utils/api";
 
 vi.mock("./DashboardPage", () => ({ default: () => null }));
-vi.mock("./utils/api", () => ({ apiFetch: vi.fn() }));
+vi.mock("./utils/api", () => ({
+  apiFetch: vi.fn(),
+  cancelAnalysis: vi.fn(),
+}));
 
 describe("App recent repositories", () => {
   beforeEach(() => {
     window.history.replaceState(null, "", "/");
     window.localStorage.clear();
+    cancelAnalysis.mockReset();
     apiFetch.mockImplementation(async (path) => {
       if (path === "/health") {
         return { ok: true, json: async () => ({ ai_enabled: false }) };
@@ -59,5 +63,49 @@ describe("App recent repositories", () => {
       expect(JSON.parse(window.localStorage.getItem("codebase-visualizer:recent-repos")))
         .toEqual([{ owner: "octocat", repo: "demo" }]);
     });
+  });
+
+  it("cancels a running analysis and returns to repository input", async () => {
+    const user = userEvent.setup();
+    let resolveCancellation;
+    apiFetch.mockImplementation(async (path) => {
+      if (path === "/health") {
+        return { ok: true, json: async () => ({ ai_enabled: false }) };
+      }
+      if (path === "/repos/?featured=true&status=ready&limit=6") {
+        return { ok: true, json: async () => [] };
+      }
+      if (path === "/repos/analyze") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ id: 42, status: "parsing" }),
+        };
+      }
+      throw new Error(`Unexpected API request: ${path}`);
+    });
+    cancelAnalysis.mockReturnValue(new Promise((resolve) => {
+      resolveCancellation = resolve;
+    }));
+
+    render(<App />);
+    await user.type(
+      screen.getByRole("textbox", { name: "GitHub repository URL" }),
+      "https://github.com/octocat/cancel-me",
+    );
+    await user.click(screen.getByRole("button", { name: "Visualize →" }));
+
+    const cancelButton = await screen.findByRole("button", {
+      name: "Cancel repository analysis",
+    });
+    await user.click(cancelButton);
+
+    expect(cancelAnalysis).toHaveBeenCalledWith(42);
+    expect(cancelButton.disabled).toBe(true);
+    resolveCancellation({ ok: true });
+    expect(
+      await screen.findByRole("textbox", { name: "GitHub repository URL" }),
+    ).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe("Analysis cancelled.");
   });
 });

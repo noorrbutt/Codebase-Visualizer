@@ -19,3 +19,7 @@ export async function apiFetch(path, options = {}) {
     headers,
   });
 }
+
+export function cancelAnalysis(repoId) {
+  return apiFetch(`/repos/${repoId}/cancel`, { method: "POST" });
+}

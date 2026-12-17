@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState, useEffect, useRef } from "react";
 import { getLangColor } from "./utils/lang";
-import { apiFetch } from "./utils/api";
+import { apiFetch, cancelAnalysis } from "./utils/api";
 import { pollRepoStatus } from "./utils/poll";
 import { errorMessage, normalizeRepoInput } from "./utils/repoInput";
 import { readRecentRepos, rememberRecentRepo } from "./utils/recentRepos";
@@ -198,7 +198,17 @@ function HomePage({ onAnalyze, onOpenRepo, loading, externalError, onClearError,
 }
 
 
-function LoadingPage({ repoName, stage, progressDone, progressTotal, serverResponded }) {
+function LoadingPage({
+  repoName,
+  stage,
+  progressDone,
+  progressTotal,
+  serverResponded,
+  cancelRepoId = null,
+  cancellingAnalysis,
+  cancelError,
+  onCancelAnalysis,
+}) {
   const [dots, setDots] = useState(0);
   const [showWakeupMessage, setShowWakeupMessage] = useState(false);
   useEffect(() => {
@@ -269,6 +279,34 @@ function LoadingPage({ repoName, stage, progressDone, progressTotal, serverRespo
             </div>
           ))}
         </div>
+        {cancelRepoId !== null && (
+          <div style={{ marginTop: "1.5rem", textAlign: "center" }}>
+            <button
+              type="button"
+              aria-label="Cancel repository analysis"
+              disabled={cancellingAnalysis}
+              onClick={onCancelAnalysis}
+              style={{
+                padding: "9px 16px",
+                border: "1px solid var(--border)",
+                borderRadius: 7,
+                background: "var(--surface)",
+                color: "var(--fg)",
+                cursor: cancellingAnalysis ? "wait" : "pointer",
+                fontFamily: "'DM Sans', sans-serif",
+                fontSize: 13,
+                opacity: cancellingAnalysis ? 0.6 : 1,
+              }}
+            >
+              {cancellingAnalysis ? "Cancelling…" : "Cancel"}
+            </button>
+            {cancelError && (
+              <p role="alert" style={{ margin: "8px 0 0", color: "var(--status-error)", fontFamily: "'DM Sans', sans-serif", fontSize: 12 }}>
+                {cancelError}
+              </p>
+            )}
+          </div>
+        )}
       </div>
       <style>{`@keyframes spin { to { transform: rotate(360deg) } }`}</style>
     </div>
@@ -293,6 +331,9 @@ export default function App() {
   const [reanalysisError, setReanalysisError] = useState("");
   const [reanalyzing, setReanalyzing] = useState(false);
   const [failureMessage, setFailureMessage] = useState("");
+  const [activeAnalysisId, setActiveAnalysisId] = useState(null);
+  const [cancellingAnalysis, setCancellingAnalysis] = useState(false);
+  const [cancelError, setCancelError] = useState("");
   const [retryUrl, setRetryUrl] = useState("");
   const [unanalyzedRepo, setUnanalyzedRepo] = useState(null);
   const [pathname, setPathname] = useState(() => window.location.pathname);
@@ -338,6 +379,9 @@ export default function App() {
     const [, owner, repo] = new URL(normalizedUrl).pathname.split("/");
     setLoading(true);
     setView("loading");
+    setActiveAnalysisId(null);
+    setCancellingAnalysis(false);
+    setCancelError("");
     setServerResponded(false);
     setFileProgress({ done: null, total: null });
     setRetryUrl(normalizedUrl);
@@ -374,6 +418,7 @@ export default function App() {
         }
         setData(existingRepo);
         setPollStage(existingRepo.stage || "fetching");
+        setActiveAnalysisId(existingRepo.id);
         startPolling(existingRepo.id, isCurrent);
         return;
       }
@@ -392,12 +437,14 @@ export default function App() {
       }
       setData(json);
       setPollStage("fetching");
+      setActiveAnalysisId(json.id);
       startPolling(json.id, isCurrent);
     } catch (error) {
       if (!isCurrent()) return;
       const message = error instanceof Error ? error.message : "Analysis failed";
       setLoading(false);
       setView("home");
+      setActiveAnalysisId(null);
       setAnalysisError(error instanceof TypeError ? `Could not connect to the backend. ${message}` : message);
     }
   };
@@ -413,6 +460,8 @@ export default function App() {
       setData(json);
       setLoading(false);
       setView("dashboard");
+      setActiveAnalysisId(null);
+      setCancelError("");
       if (pushHistory) {
         const path = getRepoPath(json.owner, json.repo_name);
         if (window.location.pathname !== path) window.history.pushState(null, "", path);
@@ -421,6 +470,7 @@ export default function App() {
       if (!isCurrent()) return;
       setLoading(false);
       setView("home");
+      setActiveAnalysisId(null);
       setAnalysisError("Failed to load repository after analysis completed.");
     }
   };
@@ -428,6 +478,8 @@ export default function App() {
   const openReadyRepo = (repo) => {
     setLoading(true);
     setView("loading");
+    setActiveAnalysisId(null);
+    setCancelError("");
     setServerResponded(false);
     setFileProgress({ done: null, total: null });
     setRepoName(`${repo.owner}/${repo.repo_name}`);
@@ -562,15 +614,60 @@ export default function App() {
           total: Number.isFinite(total) ? total : null,
         });
       },
-      onReady: () => fetchRepo(id, true, isCurrent),
+      onReady: () => {
+        setActiveAnalysisId(null);
+        return fetchRepo(id, true, isCurrent);
+      },
       onError: (message) => {
         if (!isCurrent()) return;
         pollRef.current = null;
+        setActiveAnalysisId(null);
         setFailureMessage(message);
         setLoading(false);
         setView("error");
       },
     });
+  };
+
+  const cancelRunningAnalysis = async () => {
+    if (activeAnalysisId === null || cancellingAnalysis) return;
+    setCancellingAnalysis(true);
+    setCancelError("");
+    try {
+      const response = await cancelAnalysis(activeAnalysisId);
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        const message = body?.message || body?.detail || response.statusText
+          || `Could not cancel analysis (${response.status}).`;
+        throw new Error(errorMessage({ ...body, message }));
+      }
+
+      pollRef.current?.();
+      pollRef.current = null;
+      routeGenerationRef.current += 1;
+      reanalysisGenerationRef.current += 1;
+      if (window.location.pathname !== "/") {
+        window.history.pushState(null, "", "/");
+      }
+      setPathname("/");
+      setView("home");
+      setData(null);
+      setLoading(false);
+      setActiveAnalysisId(null);
+      setCancellingAnalysis(false);
+      setServerResponded(true);
+      setFileProgress({ done: null, total: null });
+      setRepoName("");
+      setFailureMessage("");
+      setRetryUrl("");
+      setAnalysisError("Analysis cancelled.");
+    } catch (error) {
+      setCancelError(
+        error instanceof Error ? error.message : "Could not cancel analysis.",
+      );
+    } finally {
+      setCancellingAnalysis(false);
+    }
   };
 
   useEffect(() => {
@@ -587,6 +684,9 @@ export default function App() {
       pollRef.current = null;
       setReanalyzing(false);
       setReanalysisError("");
+      setActiveAnalysisId(null);
+      setCancellingAnalysis(false);
+      setCancelError("");
       setPathname(currentPath);
       setUnanalyzedRepo(null);
 
@@ -644,7 +744,9 @@ export default function App() {
           setLoading(false);
           setView("dashboard");
         } else if (json.status === "parsing") {
+          setData(json);
           setPollStage("fetching");
+          setActiveAnalysisId(json.id);
           routeActionsRef.current.startPolling(json.id, isCurrent);
         } else {
           setFailureMessage("This repository analysis failed. Try analyzing it again.");
@@ -677,6 +779,9 @@ export default function App() {
     setView("home");
     setData(null);
     setLoading(false);
+    setActiveAnalysisId(null);
+    setCancellingAnalysis(false);
+    setCancelError("");
     setRepoName("");
     setPollStage("fetching");
     setFailureMessage("");
@@ -877,6 +982,10 @@ export default function App() {
           progressDone={fileProgress.done}
           progressTotal={fileProgress.total}
           serverResponded={serverResponded}
+          cancelRepoId={activeAnalysisId}
+          cancellingAnalysis={cancellingAnalysis}
+          cancelError={cancelError}
+          onCancelAnalysis={cancelRunningAnalysis}
         />
       )}
       {view === "unanalyzed" && unanalyzedRepo && (
