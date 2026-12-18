@@ -530,6 +530,33 @@ def _parse_typescript_aliases(config_text: str | None) -> dict[str, list[str]]:
     return aliases
 
 
+def _parse_go_module_path(go_mod_content: str | None) -> str | None:
+    if not go_mod_content:
+        return None
+    for line in go_mod_content.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("module "):
+            module_path = stripped[len("module "):].strip().strip('"`')
+            return module_path or None
+    return None
+
+
+def _fetch_go_module_path(owner: str, repo_name: str, ref: str) -> str | None:
+    try:
+        go_mod_content = github_service.get_file_content(
+            owner, repo_name, ref, "go.mod"
+        )
+    except requests.HTTPError as exc:
+        if exc.response is not None and exc.response.status_code == 404:
+            return None
+        logger.warning("Could not fetch go.mod for {}/{}: {}", owner, repo_name, exc)
+        return None
+    except requests.RequestException as exc:
+        logger.warning("Could not fetch go.mod for {}/{}: {}", owner, repo_name, exc)
+        return None
+    return _parse_go_module_path(go_mod_content)
+
+
 def _resolve_module_candidate(candidate: str, module_map: dict[str, str]) -> str | None:
     normalized = PurePosixPath(candidate.replace("\\", "/"))
     has_supported_extension = normalized.suffix.lower() in _MODULE_EXTENSION_PRIORITY
@@ -582,10 +609,13 @@ def _resolve_alias_import(
 
 
 def _build_edges(
-    parsed: dict[str, list[str]], aliases: dict[str, list[str]] | None = None
+    parsed: dict[str, list[str]],
+    aliases: dict[str, list[str]] | None = None,
+    go_module_path: str | None = None,
 ) -> list[FileEdge]:
     module_map: dict[str, str] = {}
     python_module_map: dict[str, str] = {}
+    go_files_by_directory: dict[str, list[str]] = {}
 
     for path in sorted(parsed):
         key = _normalize_path_key(path)
@@ -601,6 +631,9 @@ def _build_edges(
         ):
             module_map[key] = path
         module_map[PurePosixPath(path.replace("\\", "/")).as_posix()] = path
+        if path.lower().endswith(".go") and not path.lower().endswith("_test.go"):
+            directory = PurePosixPath(path.replace("\\", "/")).parent.as_posix()
+            go_files_by_directory.setdefault(directory, []).append(path)
 
     for path in parsed:
         key = _normalize_path_key(path)
@@ -615,6 +648,23 @@ def _build_edges(
     for source in sorted(parsed):
         imports = parsed[source]
         for raw_import in imports:
+            if Path(source).suffix.lower() == ".go":
+                if not go_module_path or (
+                    raw_import != go_module_path
+                    and not raw_import.startswith(f"{go_module_path}/")
+                ):
+                    continue
+                package_path = raw_import[len(go_module_path):].strip("/")
+                package_directory = (
+                    PurePosixPath(package_path).as_posix()
+                    if package_path
+                    else "."
+                )
+                for target_path in go_files_by_directory.get(package_directory, []):
+                    if target_path != source:
+                        edge_keys.add((source, target_path))
+                continue
+
             if Path(source).suffix.lower() == ".py":
                 if raw_import.startswith("."):
                     target_path = _resolve_python_relative_import(
@@ -1292,7 +1342,12 @@ async def _build_repo_analysis(
             github_service.get_typescript_config, owner, repo_name, commit_sha
         )
         aliases = _parse_typescript_aliases(typescript_config)
-        edges = _build_edges(parsed_results, aliases)
+        go_module_path = None
+        if any(Path(path).suffix.lower() == ".go" for path in parsed_results):
+            go_module_path = await asyncio.to_thread(
+                _fetch_go_module_path, owner, repo_name, commit_sha
+            )
+        edges = _build_edges(parsed_results, aliases, go_module_path)
         in_degree = dict.fromkeys(parsed_results, 0)
         for edge in edges:
             if edge.target in in_degree:

@@ -329,6 +329,28 @@ def test_fetch_files_concurrent_stops_submitting_after_cancellation(monkeypatch)
     assert failed_paths == []
 
 
+def test_get_file_tree_includes_go_and_sorts_tests_last_excluding_vendor(monkeypatch):
+    service = GithubService()
+    payload = {
+        "tree": [
+            {"type": "blob", "path": "internal/graph/graph_test.go", "size": 20},
+            {"type": "blob", "path": "vendor/example/dep.go", "size": 20},
+            {"type": "blob", "path": "internal/graph/graph.go", "size": 20},
+            {"type": "blob", "path": "cmd/main.go", "size": 20},
+        ]
+    }
+    monkeypatch.setattr(
+        "app.services.github.requests.get",
+        lambda *args, **kwargs: DummyResponse(200, payload),
+    )
+
+    files = service.get_file_tree("octocat", "hello-world", "main")
+    paths = [item["path"] for item in files]
+
+    assert paths == ["cmd/main.go", "internal/graph/graph.go", "internal/graph/graph_test.go"]
+    assert service.dropped_file_extension_counts[".go"] == 1
+
+
 def test_get_file_tree_accepts_branch_names_with_slashes(monkeypatch):
     service = GithubService()
     monkeypatch.setattr("app.services.github.requests.get", lambda *args, **kwargs: DummyResponse(200, {"tree": []}))

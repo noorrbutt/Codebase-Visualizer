@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import random
+from pathlib import Path
 
 import pytest
 
@@ -8,6 +9,7 @@ from app.api.routes.repos import (
     _build_edges,
     _parse_typescript_aliases,
     _normalize_import,
+    _parse_go_module_path,
     _resolve_python_absolute_import,
     _resolve_python_relative_import,
     _resolve_relative_import,
@@ -37,6 +39,32 @@ def test_build_edges_resolves_extension_fallback_and_index_files():
 
     assert any(edge.source == "src/App.jsx" and edge.target == "src/components/Header.jsx" for edge in edges)
     assert any(edge.source == "src/App.jsx" and edge.target == "src/utils/index.ts" for edge in edges)
+
+
+def test_go_fixture_resolves_module_import_to_all_non_test_package_files():
+    fixture_root = Path(__file__).parent / "fixtures" / "go_sample"
+    parser = CodeParser()
+    parsed = {}
+    for path in sorted(fixture_root.rglob("*.go")):
+        relative_path = path.relative_to(fixture_root).as_posix()
+        parsed[relative_path] = parser.parse(
+            relative_path, path.read_text(encoding="utf-8")
+        )["imports"]
+
+    module_path = _parse_go_module_path(
+        (fixture_root / "go.mod").read_text(encoding="utf-8")
+    )
+    edges = _build_edges(parsed, go_module_path=module_path)
+
+    assert {
+        (edge.source, edge.target)
+        for edge in edges
+        if edge.source == "cmd/app/main.go"
+    } == {
+        ("cmd/app/main.go", "internal/graph/graph.go"),
+        ("cmd/app/main.go", "internal/graph/helpers.go"),
+    }
+    assert all(not edge.target.endswith("_test.go") for edge in edges)
 
 
 @pytest.mark.parametrize(

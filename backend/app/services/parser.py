@@ -4,42 +4,60 @@ import ast
 import re
 import sys
 from pathlib import Path
+from typing import Callable
 
+import tree_sitter_go
+from tree_sitter import Language, Parser
 from app.logging import get_logger
 
 logger = get_logger(__name__)
 PYTHON_STDLIB = sys.stdlib_module_names
+GO_LANGUAGE = Language(tree_sitter_go.language())
 
 
 class CodeParser:
+    def __init__(self) -> None:
+        self._import_extractors: dict[str, Callable[[str], list[str]]] = {
+            ".py": self._parse_python,
+            ".ts": self._parse_js_ts,
+            ".tsx": self._parse_js_ts,
+            ".mts": self._parse_js_ts,
+            ".cts": self._parse_js_ts,
+            ".js": self._parse_js_ts,
+            ".jsx": self._parse_js_ts,
+            ".mjs": self._parse_js_ts,
+            ".cjs": self._parse_js_ts,
+            ".vue": self._parse_component_script,
+            ".svelte": self._parse_component_script,
+            ".go": self._parse_go,
+            ".html": self._parse_html,
+            ".css": self._parse_css,
+            ".md": lambda content: [],
+        }
+        self._languages_by_extension = {
+            ".py": "python",
+            ".ts": "typescript",
+            ".tsx": "typescript",
+            ".mts": "typescript",
+            ".cts": "typescript",
+            ".js": "javascript",
+            ".jsx": "javascript",
+            ".mjs": "javascript",
+            ".cjs": "javascript",
+            ".vue": "javascript",
+            ".svelte": "javascript",
+            ".go": "go",
+            ".html": "html",
+            ".css": "css",
+            ".md": "markdown",
+        }
+
     def parse(self, file_path: str, content: str) -> dict:
         extension = Path(file_path).suffix.lower()
         line_count = content.count("\n") + (0 if content == "" else 1)
-
-        if extension == ".py":
-            language = "python"
-            imports = self._parse_python(content)
-        elif extension in {".ts", ".tsx", ".mts", ".cts"}:
-            language = "typescript"
-            imports = self._parse_js_ts(content)
-        elif extension in {".js", ".jsx", ".mjs", ".cjs"}:
-            language = "javascript"
-            imports = self._parse_js_ts(content)
-        elif extension in {".vue", ".svelte"}:
-            language = "javascript"
-            imports = self._parse_component_script(content)
-        elif extension == ".html":
-            language = "html"
-            imports = self._parse_html(content)
-        elif extension == ".css":
-            language = "css"
-            imports = self._parse_css(content)
-        elif extension == ".md":
-            language = "markdown"
-            imports = []
-        else:
-            language = "text"
-            imports = []
+        language = self._languages_by_extension.get(extension, "text")
+        extractor = self._import_extractors.get(extension)
+        imports = extractor(content) if extractor else []
 
         logger.debug("Parsed {} -> {} imports", file_path, len(imports))
 
@@ -48,6 +66,25 @@ class CodeParser:
             "line_count": line_count,
             "imports": imports,
         }
+
+    def _parse_go(self, content: str) -> list[str]:
+        tree = Parser(GO_LANGUAGE).parse(content.encode("utf-8"))
+        imports = []
+        nodes = [tree.root_node]
+        while nodes:
+            node = nodes.pop()
+            if node.type == "import_spec":
+                path_node = node.child_by_field_name("path")
+                if path_node is not None:
+                    import_literal = path_node.text.decode("utf-8")
+                    try:
+                        import_path = ast.literal_eval(import_literal)
+                    except (SyntaxError, ValueError):
+                        import_path = import_literal.strip('"`')
+                    if isinstance(import_path, str) and import_path:
+                        imports.append(import_path)
+            nodes.extend(reversed(node.named_children))
+        return list(dict.fromkeys(imports))
 
     def _parse_python(self, content: str) -> list[str]:
         try:

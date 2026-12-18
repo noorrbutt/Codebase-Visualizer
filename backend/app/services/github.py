@@ -34,6 +34,7 @@ SUPPORTED_EXTENSIONS = {
     ".cts",
     ".vue",
     ".svelte",
+    ".go",
     ".html",
     ".css",
     ".md",
@@ -353,7 +354,7 @@ class GithubService:
                 or basename.startswith("test_")
                 or ".test." in basename
                 or ".spec." in basename
-                or basename.endswith("_test.py")
+                or basename.endswith(("_test.py", "_test.go"))
             )
 
         filtered.sort(

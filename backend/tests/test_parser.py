@@ -183,6 +183,16 @@ def test_parse_js_dynamic_import_and_ignores_comment_imports():
     assert imports == ["./Page"]
 
 
+def test_parse_go_imports_with_tree_sitter():
+    result = CodeParser().parse(
+        "cmd/main.go",
+        'package main\nimport "fmt"\nimport graph "example.com/visualizer/internal/graph"\n',
+    )
+
+    assert result["language"] == "go"
+    assert result["imports"] == ["fmt", "example.com/visualizer/internal/graph"]
+
+
 def test_parse_js_ignores_import_keywords_inside_string_literals():
     imports = CodeParser().parse(
         "src/App.mjs",

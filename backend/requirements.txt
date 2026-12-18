@@ -10,3 +10,5 @@ groq==0.12.0
 loguru==0.7.2
 redis==5.2.1
 psycopg2-binary==2.9.13
+tree-sitter==0.25.2
+tree-sitter-go==0.25.0
