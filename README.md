@@ -69,8 +69,10 @@ PostgreSQL is the production database; local development defaults to SQLite.
   `BackgroundTasks`; unfinished analyses are recorded in the database and reclaimed at startup.
 - **Redis coordination:** an expiring global semaphore limits concurrent repository analyses
   (default `5`), and a per-repository lock prevents duplicate work across requests.
-- **Bounded usage:** IP requests default to `20` per minute. AI budgets default to `300` requests
-  per hour and `1,500` per day globally, plus `20` per hour and `60` per day per client.
+- **Bounded usage:** IP requests default to `20` per minute. Repository analysis defaults to
+  `120` requests per hour globally, `20` per hour per IP, and `3` forced analyses per hour per IP.
+  AI budgets default to `300` requests per hour and `1,500` per day globally, plus `20` per hour
+  and `60` per day per client.
 - **Optional AI:** repository summaries and per-file insights use Groq only when `GROQ_API_KEY` is
   configured; file analysis can also be requested on demand.
 
@@ -81,7 +83,8 @@ PostgreSQL is the production database; local development defaults to SQLite.
 - Import extraction uses regular expressions, not language-specific syntax trees.
 - Only public GitHub repositories are supported; private-repository authentication is not
   implemented.
-- Supported file extensions: `.py`, `.js`, `.jsx`, `.ts`, `.tsx`, `.html`, `.css`, and `.md`.
+- Supported file extensions: `.py`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts`,
+  `.cts`, `.vue`, `.svelte`, `.html`, `.css`, and `.md`.
 
 ## Roadmap
 
@@ -264,6 +267,9 @@ Backend tests cover import parsing (`test_parser.py`, `test_import_resolution.py
 | `VITE_API_KEY` | No | Sent as `X-API-Key` from the browser; mirrors `API_KEY` if set. |
 | `VITE_TURNSTILE_SITE_KEY` | No | Public Cloudflare Turnstile site key; required by the frontend when `TURNSTILE_SECRET` is enabled. |
 | `RATE_LIMIT_REQUESTS_PER_MINUTE` | No | Per IP request cap for public endpoints. |
+| `ANALYZE_MAX_PER_HOUR` | No | Global repository analysis request cap per hour; defaults to `120`. |
+| `ANALYZE_MAX_PER_IP_PER_HOUR` | No | Repository analysis request cap per IP per hour; defaults to `20`. |
+| `ANALYZE_FORCE_MAX_PER_IP_PER_HOUR` | No | Forced repository re-analysis cap per IP per hour; defaults to `3`. |
 | `MAX_REPO_FILES` | No | Cap on files ingested per repository analysis. |
 | `AUTO_ANALYZE_TOP_FILES` | No | Number of highest fan-in files to analyze automatically after repository analysis; defaults to `5`, set to `0` to disable. |
 | `MAX_CONCURRENT_REPO_ANALYSES` | No | Global cap on simultaneously running repo analyses. |
