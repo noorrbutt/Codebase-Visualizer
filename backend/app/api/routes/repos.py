@@ -608,6 +608,42 @@ def _resolve_alias_import(
     return None
 
 
+def _resolve_rust_import(
+    source_path: str, import_path: str, rust_files: set[str]
+) -> str | None:
+    source = PurePosixPath(source_path.replace("\\", "/"))
+    if import_path.startswith("mod:"):
+        module = import_path[len("mod:"):]
+        base = source.parent
+        if source.name not in {"lib.rs", "main.rs", "mod.rs"}:
+            base /= source.stem
+        candidate_base = base / module
+        candidates = (
+            candidate_base.with_suffix(".rs").as_posix(),
+            (candidate_base / "mod.rs").as_posix(),
+        )
+        return next((candidate for candidate in candidates if candidate in rust_files), None)
+
+    if not import_path.startswith("crate::"):
+        return None
+
+    module_parts = [
+        part.removeprefix("r#")
+        for part in import_path.removeprefix("crate::").split("::")
+        if part
+    ]
+    for part_count in range(len(module_parts), 0, -1):
+        candidate_base = PurePosixPath("src", *module_parts[:part_count])
+        candidates = (
+            candidate_base.with_suffix(".rs").as_posix(),
+            (candidate_base / "mod.rs").as_posix(),
+        )
+        for candidate in candidates:
+            if candidate in rust_files:
+                return candidate
+    return None
+
+
 def _build_edges(
     parsed: dict[str, list[str]],
     aliases: dict[str, list[str]] | None = None,
@@ -616,6 +652,11 @@ def _build_edges(
     module_map: dict[str, str] = {}
     python_module_map: dict[str, str] = {}
     go_files_by_directory: dict[str, list[str]] = {}
+    rust_files = {
+        PurePosixPath(path.replace("\\", "/")).as_posix()
+        for path in parsed
+        if Path(path).suffix.lower() == ".rs"
+    }
 
     for path in sorted(parsed):
         key = _normalize_path_key(path)
@@ -648,6 +689,12 @@ def _build_edges(
     for source in sorted(parsed):
         imports = parsed[source]
         for raw_import in imports:
+            if Path(source).suffix.lower() == ".rs":
+                target_path = _resolve_rust_import(source, raw_import, rust_files)
+                if target_path and target_path != source:
+                    edge_keys.add((source, target_path))
+                continue
+
             if Path(source).suffix.lower() == ".go":
                 if not go_module_path or (
                     raw_import != go_module_path

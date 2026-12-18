@@ -7,12 +7,14 @@ from pathlib import Path
 from typing import Callable
 
 import tree_sitter_go
+import tree_sitter_rust
 from tree_sitter import Language, Parser
 from app.logging import get_logger
 
 logger = get_logger(__name__)
 PYTHON_STDLIB = sys.stdlib_module_names
 GO_LANGUAGE = Language(tree_sitter_go.language())
+RUST_LANGUAGE = Language(tree_sitter_rust.language())
 
 
 class CodeParser:
@@ -30,6 +32,7 @@ class CodeParser:
             ".vue": self._parse_component_script,
             ".svelte": self._parse_component_script,
             ".go": self._parse_go,
+            ".rs": self._parse_rust,
             ".html": self._parse_html,
             ".css": self._parse_css,
             ".md": lambda content: [],
@@ -47,6 +50,7 @@ class CodeParser:
             ".vue": "javascript",
             ".svelte": "javascript",
             ".go": "go",
+            ".rs": "rust",
             ".html": "html",
             ".css": "css",
             ".md": "markdown",
@@ -85,6 +89,67 @@ class CodeParser:
                         imports.append(import_path)
             nodes.extend(reversed(node.named_children))
         return list(dict.fromkeys(imports))
+
+    def _parse_rust(self, content: str) -> list[str]:
+        tree = Parser(RUST_LANGUAGE).parse(content.encode("utf-8"))
+        imports = []
+        nodes = [tree.root_node]
+        while nodes:
+            node = nodes.pop()
+            if node.type == "mod_item" and node.child_by_field_name("body") is None:
+                name = node.child_by_field_name("name")
+                if name is not None:
+                    imports.append(f"mod:{name.text.decode('utf-8').removeprefix('r#')}")
+            elif node.type == "use_declaration":
+                argument = node.child_by_field_name("argument")
+                if argument is not None:
+                    imports.extend(self._expand_rust_use(argument))
+                continue
+            nodes.extend(reversed(node.named_children))
+        return list(dict.fromkeys(imports))
+
+    def _expand_rust_use(self, node, prefix: str = "") -> list[str]:
+        if node.type == "scoped_use_list":
+            path = node.child_by_field_name("path")
+            use_list = node.child_by_field_name("list")
+            if path is None or use_list is None:
+                return []
+            base = "::".join(part for part in (prefix, path.text.decode("utf-8")) if part)
+            return [
+                import_path
+                for child in use_list.named_children
+                for import_path in self._expand_rust_use(child, base)
+            ]
+
+        if node.type == "use_list":
+            return [
+                import_path
+                for child in node.named_children
+                for import_path in self._expand_rust_use(child, prefix)
+            ]
+
+        if node.type == "use_as_clause":
+            path = node.child_by_field_name("path")
+            if path is None:
+                return []
+            node = path
+
+        if node.type == "use_wildcard":
+            path = node.text.decode("utf-8").rsplit("::*", 1)[0]
+        elif node.type == "self":
+            path = ""
+        else:
+            path = node.text.decode("utf-8")
+
+        path = "::".join(
+            part.removeprefix("r#")
+            for part in path.split("::")
+            if part and part != "self"
+        )
+        import_path = "::".join(part for part in (prefix, path) if part)
+        if import_path.startswith("crate::"):
+            return [import_path]
+        return []
 
     def _parse_python(self, content: str) -> list[str]:
         try:

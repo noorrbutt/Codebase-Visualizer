@@ -67,6 +67,30 @@ def test_go_fixture_resolves_module_import_to_all_non_test_package_files():
     assert all(not edge.target.endswith("_test.go") for edge in edges)
 
 
+def test_rust_crate_fixture_resolves_mod_and_crate_imports():
+    fixture_root = Path(__file__).parent / "fixtures" / "rust_crate"
+    parser = CodeParser()
+    parsed = {}
+    for path in sorted(fixture_root.rglob("*.rs")):
+        relative_path = path.relative_to(fixture_root).as_posix()
+        parsed[relative_path] = parser.parse(
+            relative_path, path.read_text(encoding="utf-8")
+        )["imports"]
+
+    edges = _build_edges(parsed)
+    edge_pairs = {(edge.source, edge.target) for edge in edges}
+
+    assert {
+        ("src/lib.rs", "src/foo/mod.rs"),
+        ("src/lib.rs", "src/a.rs"),
+        ("src/lib.rs", "src/c.rs"),
+        ("src/lib.rs", "src/a/b.rs"),
+        ("src/lib.rs", "src/c/d/mod.rs"),
+        ("src/a.rs", "src/a/b.rs"),
+        ("src/c.rs", "src/c/d/mod.rs"),
+    }.issubset(edge_pairs)
+
+
 @pytest.mark.parametrize(
     "extension", [".mjs", ".cjs", ".mts", ".cts", ".vue", ".svelte"]
 )

@@ -193,6 +193,21 @@ def test_parse_go_imports_with_tree_sitter():
     assert result["imports"] == ["fmt", "example.com/visualizer/internal/graph"]
 
 
+def test_parse_rust_mod_and_crate_use_declarations():
+    result = CodeParser().parse(
+        "src/lib.rs",
+        "mod foo;\nuse crate::a::b;\nuse crate::{c, d::e};\nuse std::fmt;\n",
+    )
+
+    assert result["language"] == "rust"
+    assert result["imports"] == [
+        "mod:foo",
+        "crate::a::b",
+        "crate::c",
+        "crate::d::e",
+    ]
+
+
 def test_parse_js_ignores_import_keywords_inside_string_literals():
     imports = CodeParser().parse(
         "src/App.mjs",
