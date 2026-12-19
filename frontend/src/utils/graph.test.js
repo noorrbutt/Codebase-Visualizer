@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildAdjacency, transitiveDependents } from "./graph";
+import { buildAdjacency, transitiveDependents, transitiveImporters } from "./graph";
 
 describe("graph adjacency", () => {
   it("finds direct imports and imported-by paths without duplicate edges", () => {
@@ -34,5 +34,18 @@ describe("graph adjacency", () => {
     ]);
 
     expect(transitiveDependents("root", adjacency)).toEqual(["app", "left", "right"]);
+  });
+
+  it("finds transitive importers through reverse edges and handles cycles", () => {
+    const edges = [
+      { source: "left", target: "root" },
+      { source: "right", target: "root" },
+      { source: "app", target: "left" },
+      { source: "app", target: "right" },
+      { source: "root", target: "app" },
+      { source: "unrelated", target: "other" },
+    ];
+
+    expect(transitiveImporters(edges, "root")).toEqual(["app", "left", "right"]);
   });
 });

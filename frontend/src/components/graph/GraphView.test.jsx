@@ -4,9 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
 
 import GraphView from "./GraphView";
+import { useForceGraph } from "../../hooks/useForceGraph";
 
 vi.mock("../../hooks/useForceGraph", () => ({
-  useForceGraph: () => ({
+  useForceGraph: vi.fn(() => ({
     onPointerDown: vi.fn(),
     onPointerMove: vi.fn(),
     onPointerUp: vi.fn(),
@@ -19,14 +20,19 @@ vi.mock("../../hooks/useForceGraph", () => ({
     resetLayout: vi.fn(),
     draw: vi.fn(),
     getSimulation: () => ({ nodes: [], signature: "" }),
-  }),
+  })),
 }));
 
 const nodes = [
   { id: 1, path: "src/a.js", language: "JavaScript" },
   { id: 2, path: "src/b.js", language: "JavaScript" },
+  { id: 3, path: "src/c.js", language: "JavaScript" },
 ];
-const edges = [{ source: "src/a.js", target: "src/b.js" }];
+const edges = [
+  { source: "src/a.js", target: "src/b.js" },
+  { source: "src/b.js", target: "src/c.js" },
+  { source: "src/c.js", target: "src/a.js" },
+];
 
 function GraphHarness({ onOpenAsList }) {
   const [selectedNode, setSelectedNode] = useState(nodes[0]);
@@ -59,6 +65,7 @@ function GraphHarness({ onOpenAsList }) {
 
 describe("GraphView keyboard access", () => {
   beforeEach(() => {
+    useForceGraph.mockClear();
     vi.stubGlobal("ResizeObserver", class {
       observe() {}
       disconnect() {}
@@ -83,7 +90,7 @@ describe("GraphView keyboard access", () => {
     canvas.focus();
     await user.keyboard("{ArrowRight}");
 
-    expect(screen.queryByText("src/b.js, 1 incoming and 0 outgoing links")).not.toBeNull();
+    expect(screen.queryByText("src/b.js, 1 incoming and 1 outgoing links")).not.toBeNull();
     expect(screen.queryByRole("region", { name: "src/b.js details" })).toBeNull();
 
     await user.keyboard("{Enter}");
@@ -101,5 +108,23 @@ describe("GraphView keyboard access", () => {
     await user.click(screen.getByRole("button", { name: "Open as list" }));
 
     expect(onOpenAsList).toHaveBeenCalledOnce();
+  });
+
+  it("toggles transitive importers without changing neighborhood-only filtering", async () => {
+    const user = userEvent.setup();
+    render(<GraphHarness onOpenAsList={vi.fn()} />);
+
+    expect(screen.getByText("Blast radius (2)")).not.toBeNull();
+    await user.click(screen.getByRole("checkbox", { name: "Show blast radius" }));
+
+    let options = useForceGraph.mock.calls.slice(-1)[0][5];
+    expect(options.blastRadiusSet).toEqual(new Set(["src/a.js", "src/b.js", "src/c.js"]));
+
+    await user.click(screen.getByRole("checkbox", {
+      name: "Show selected file and direct neighbors only",
+    }));
+    options = useForceGraph.mock.calls.slice(-1)[0][5];
+    expect(options.neighborhoodOnly).toBe(true);
+    expect(options.blastRadiusSet).toEqual(new Set(["src/a.js", "src/b.js", "src/c.js"]));
   });
 });

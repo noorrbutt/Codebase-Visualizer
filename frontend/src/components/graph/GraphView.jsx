@@ -1,6 +1,7 @@
 import { useRef, useEffect, useMemo, useState } from "react";
 import { useForceGraph } from "../../hooks/useForceGraph";
 import { getLangColor } from "../../utils/lang";
+import { transitiveImporters } from "../../utils/graph";
 
 export default function GraphView({
   nodes,
@@ -19,7 +20,15 @@ export default function GraphView({
   const [hiddenLanguages, setHiddenLanguages] = useState(() => new Set());
   const [search, setSearch] = useState("");
   const [neighborhoodOnly, setNeighborhoodOnly] = useState(false);
+  const [blastRadiusEnabled, setBlastRadiusEnabled] = useState(false);
   const [colorBy, setColorBy] = useState("language");
+  const blastRadiusPaths = useMemo(
+    () => selectedNode
+      ? new Set([selectedNode.path, ...transitiveImporters(edges, selectedNode.path)])
+      : null,
+    [edges, selectedNode],
+  );
+  const activeBlastRadius = blastRadiusEnabled ? blastRadiusPaths : null;
   const langs = useMemo(
     () => [...new Set(nodes.map((node) => node.language || "Unknown"))].sort(),
     [nodes],
@@ -57,7 +66,14 @@ export default function GraphView({
     canvasRef,
     selectedNode,
     onSelectNode,
-    { visiblePaths, searchQuery: search, neighborhoodOnly, highlightSet, colorBy },
+    {
+      visiblePaths,
+      searchQuery: search,
+      neighborhoodOnly,
+      highlightSet,
+      blastRadiusSet: activeBlastRadius,
+      colorBy,
+    },
     initialSimulation,
   );
 
@@ -190,15 +206,26 @@ export default function GraphView({
           style={{ width: "100%", padding: "9px 12px", border: "1px solid var(--border)", borderRadius: 8, background: "var(--surface)", color: "var(--fg)", fontFamily: "'DM Sans', sans-serif", fontSize: 13, boxShadow: "var(--shadow-md)" }}
         />
         {selectedNode && (
-          <label style={{ alignSelf: "flex-start", display: "flex", alignItems: "center", gap: 7, padding: "6px 9px", border: "1px solid var(--border)", borderRadius: 7, background: "var(--surface)", color: "var(--fg-dim)", fontFamily: "'DM Sans', sans-serif", fontSize: 12 }}>
-            <input
-              type="checkbox"
-              aria-label="Show selected file and direct neighbors only"
-              checked={neighborhoodOnly}
-              onChange={(event) => setNeighborhoodOnly(event.target.checked)}
-            />
-            Neighborhood only
-          </label>
+          <>
+            <label style={{ alignSelf: "flex-start", display: "flex", alignItems: "center", gap: 7, padding: "6px 9px", border: "1px solid var(--border)", borderRadius: 7, background: "var(--surface)", color: "var(--fg-dim)", fontFamily: "'DM Sans', sans-serif", fontSize: 12 }}>
+              <input
+                type="checkbox"
+                aria-label="Show selected file and direct neighbors only"
+                checked={neighborhoodOnly}
+                onChange={(event) => setNeighborhoodOnly(event.target.checked)}
+              />
+              Neighborhood only
+            </label>
+            <label style={{ alignSelf: "flex-start", display: "flex", alignItems: "center", gap: 7, padding: "6px 9px", border: "1px solid var(--border)", borderRadius: 7, background: "var(--surface)", color: "var(--fg-dim)", fontFamily: "'DM Sans', sans-serif", fontSize: 12 }}>
+              <input
+                type="checkbox"
+                aria-label="Show blast radius"
+                checked={blastRadiusEnabled}
+                onChange={(event) => setBlastRadiusEnabled(event.target.checked)}
+              />
+              Blast radius ({Math.max(0, (blastRadiusPaths?.size || 1) - 1)})
+            </label>
+          </>
         )}
       </div>
       <canvas

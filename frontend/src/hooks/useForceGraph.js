@@ -69,7 +69,14 @@ export function useForceGraph(
   canvasRef,
   selectedNode,
   onSelectNode,
-  { visiblePaths, searchQuery, neighborhoodOnly, highlightSet, colorBy },
+  {
+    visiblePaths,
+    searchQuery,
+    neighborhoodOnly,
+    highlightSet,
+    blastRadiusSet,
+    colorBy,
+  },
   initialSimulation,
 ) {
   const discardRestoredSimulation = positionsAreNearCollinear(initialSimulation?.nodes);
@@ -126,10 +133,26 @@ export function useForceGraph(
     });
     return allowed;
   }, [edges, neighborhoodOnly, selectedNode, visiblePaths]);
-  const viewRef = useRef({ edges, selectedNode, allowedPaths, searchQuery, highlightSet, colorBy });
+  const viewRef = useRef({
+    edges,
+    selectedNode,
+    allowedPaths,
+    searchQuery,
+    highlightSet,
+    blastRadiusSet: null,
+    colorBy,
+  });
   useEffect(() => {
-    viewRef.current = { edges, selectedNode, allowedPaths, searchQuery, highlightSet, colorBy };
-  }, [edges, selectedNode, allowedPaths, searchQuery, highlightSet, colorBy]);
+    viewRef.current = {
+      edges,
+      selectedNode,
+      allowedPaths,
+      searchQuery,
+      highlightSet,
+      blastRadiusSet,
+      colorBy,
+    };
+  }, [edges, selectedNode, allowedPaths, searchQuery, highlightSet, blastRadiusSet, colorBy]);
 
   const isNodeVisible = useCallback((path) => {
     return viewRef.current.allowedPaths.has(path);
@@ -194,8 +217,10 @@ export function useForceGraph(
       const t = nodeMap[e.target];
       if (!s || !t) return;
       const isHighlighted =
-        view.selectedNode &&
-        (e.source === view.selectedNode.path || e.target === view.selectedNode.path);
+        view.blastRadiusSet
+          ? view.blastRadiusSet.has(e.source) && view.blastRadiusSet.has(e.target)
+          : view.selectedNode
+            && (e.source === view.selectedNode.path || e.target === view.selectedNode.path);
       const dx = t.x - s.x;
       const dy = t.y - s.y;
       const distance = Math.hypot(dx, dy) || 1;
@@ -237,9 +262,14 @@ export function useForceGraph(
       if (!isVisible(n.path)) return;
       const isSelected = view.selectedNode?.path === n.path;
       const isHovered = hoveredRef.current === n.path;
-      const isConnected = highlightedNodeIds.has(n.path);
+      const isInBlastRadius = view.blastRadiusSet?.has(n.path);
+      const isConnected = view.blastRadiusSet
+        ? isInBlastRadius
+        : highlightedNodeIds.has(n.path);
       const isSearchMatch = !query || n.path.toLowerCase().includes(query);
-      const isDimmed = (view.selectedNode && !isSelected && !isConnected) || !isSearchMatch;
+      const isDimmed = view.blastRadiusSet
+        ? !isInBlastRadius || !isSearchMatch
+        : (view.selectedNode && !isSelected && !isConnected) || !isSearchMatch;
       const r = nodeRadius(degreeByPath.fanIn.get(n.path) || 0);
 
       ctx.beginPath();

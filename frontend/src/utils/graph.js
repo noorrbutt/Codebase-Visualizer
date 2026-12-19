@@ -29,3 +29,8 @@ export function transitiveDependents(path, adjacency) {
 
   return [...dependents].sort();
 }
+
+export function transitiveImporters(edges, path) {
+  const adjacency = buildAdjacency(edges);
+  return transitiveDependents(path, adjacency);
+}
