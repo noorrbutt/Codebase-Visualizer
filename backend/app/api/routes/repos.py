@@ -644,6 +644,23 @@ def _resolve_rust_import(
     return None
 
 
+def _resolve_jvm_import(import_path: str, source_files: set[str]) -> str | None:
+    module_path = import_path.replace(".", "/")
+    java_suffix = f"src/main/java/{module_path}.java"
+    kotlin_suffix = f"src/main/kotlin/{module_path}.kt"
+    matches = {
+        path
+        for path in source_files
+        if (
+            path == java_suffix
+            or path.endswith(f"/{java_suffix}")
+            or path == kotlin_suffix
+            or path.endswith(f"/{kotlin_suffix}")
+        )
+    }
+    return next(iter(matches)) if len(matches) == 1 else None
+
+
 def _build_edges(
     parsed: dict[str, list[str]],
     aliases: dict[str, list[str]] | None = None,
@@ -656,6 +673,11 @@ def _build_edges(
         PurePosixPath(path.replace("\\", "/")).as_posix()
         for path in parsed
         if Path(path).suffix.lower() == ".rs"
+    }
+    jvm_files = {
+        PurePosixPath(path.replace("\\", "/")).as_posix()
+        for path in parsed
+        if Path(path).suffix.lower() in {".java", ".kt"}
     }
 
     for path in sorted(parsed):
@@ -689,6 +711,12 @@ def _build_edges(
     for source in sorted(parsed):
         imports = parsed[source]
         for raw_import in imports:
+            if Path(source).suffix.lower() in {".java", ".kt"}:
+                target_path = _resolve_jvm_import(raw_import, jvm_files)
+                if target_path and target_path != source:
+                    edge_keys.add((source, target_path))
+                continue
+
             if Path(source).suffix.lower() == ".rs":
                 target_path = _resolve_rust_import(source, raw_import, rust_files)
                 if target_path and target_path != source:

@@ -370,6 +370,30 @@ def test_get_file_tree_includes_rust_and_excludes_target(monkeypatch):
     assert service.dropped_file_extension_counts[".rs"] == 1
 
 
+def test_get_file_tree_includes_java_kotlin_and_excludes_build_outputs(monkeypatch):
+    service = GithubService()
+    payload = {
+        "tree": [
+            {"type": "blob", "path": "src/main/java/com/acme/App.java", "size": 20},
+            {"type": "blob", "path": "src/main/kotlin/com/acme/App.kt", "size": 20},
+            {"type": "blob", "path": "build/generated/Generated.java", "size": 20},
+            {"type": "blob", "path": "out/Generated.kt", "size": 20},
+        ]
+    }
+    monkeypatch.setattr(
+        "app.services.github.requests.get",
+        lambda *args, **kwargs: DummyResponse(200, payload),
+    )
+
+    files = service.get_file_tree("octocat", "hello-world", "main")
+
+    assert [item["path"] for item in files] == [
+        "src/main/java/com/acme/App.java",
+        "src/main/kotlin/com/acme/App.kt",
+    ]
+    assert service.dropped_file_extension_counts == {".java": 1, ".kt": 1}
+
+
 def test_get_file_tree_accepts_branch_names_with_slashes(monkeypatch):
     service = GithubService()
     monkeypatch.setattr("app.services.github.requests.get", lambda *args, **kwargs: DummyResponse(200, {"tree": []}))

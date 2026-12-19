@@ -33,6 +33,8 @@ class CodeParser:
             ".svelte": self._parse_component_script,
             ".go": self._parse_go,
             ".rs": self._parse_rust,
+            ".java": self._parse_jvm_imports,
+            ".kt": self._parse_jvm_imports,
             ".html": self._parse_html,
             ".css": self._parse_css,
             ".md": lambda content: [],
@@ -51,6 +53,8 @@ class CodeParser:
             ".svelte": "javascript",
             ".go": "go",
             ".rs": "rust",
+            ".java": "java",
+            ".kt": "kotlin",
             ".html": "html",
             ".css": "css",
             ".md": "markdown",
@@ -150,6 +154,51 @@ class CodeParser:
         if import_path.startswith("crate::"):
             return [import_path]
         return []
+
+    def _parse_jvm_imports(self, content: str) -> list[str]:
+        imports = []
+        in_block_comment = False
+        import_pattern = re.compile(
+            r"^\s*import\s+(static\s+)?([A-Za-z0-9_.$`*]+)"
+            r"(?:\s+as\s+[A-Za-z0-9_`]+)?\s*;?\s*$"
+        )
+
+        for line in content.splitlines():
+            visible_line = []
+            index = 0
+            while index < len(line):
+                if in_block_comment:
+                    comment_end = line.find("*/", index)
+                    if comment_end == -1:
+                        break
+                    in_block_comment = False
+                    index = comment_end + 2
+                elif line.startswith("//", index):
+                    break
+                elif line.startswith("/*", index):
+                    in_block_comment = True
+                    index += 2
+                else:
+                    visible_line.append(line[index])
+                    index += 1
+
+            match = import_pattern.match("".join(visible_line))
+            if not match:
+                continue
+
+            import_path = match.group(2).replace("`", "")
+            if import_path.endswith(".*"):
+                if match.group(1):
+                    import_path = import_path[:-2]
+                else:
+                    continue
+            elif match.group(1):
+                import_path = import_path.rsplit(".", 1)[0]
+            if import_path.startswith(("java.", "javax.", "kotlin.")):
+                continue
+            imports.append(import_path)
+
+        return list(dict.fromkeys(imports))
 
     def _parse_python(self, content: str) -> list[str]:
         try:

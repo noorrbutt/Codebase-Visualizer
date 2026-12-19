@@ -208,6 +208,40 @@ def test_parse_rust_mod_and_crate_use_declarations():
     ]
 
 
+@pytest.mark.parametrize(
+    ("file_path", "content", "expected_language", "expected_imports"),
+    [
+        (
+            "src/main/java/com/acme/App.java",
+            "/* import fake.Type; */\n"
+            "import com.acme.User;\n"
+            "import static com.acme.Tools.run;\n"
+            "import static com.acme.Tools.*;\n"
+            "import java.util.List;\n"
+            "import javax.inject.Inject;\n"
+            "import kotlin.Unit;\n",
+            "java",
+            ["com.acme.User", "com.acme.Tools"],
+        ),
+        (
+            "src/main/kotlin/com/acme/App.kt",
+            "import com.acme.User as Person\n"
+            "import kotlin.collections.List\n"
+            "import javax.inject.Inject\n",
+            "kotlin",
+            ["com.acme.User"],
+        ),
+    ],
+)
+def test_parse_java_and_kotlin_imports(
+    file_path, content, expected_language, expected_imports
+):
+    result = CodeParser().parse(file_path, content)
+
+    assert result["language"] == expected_language
+    assert result["imports"] == expected_imports
+
+
 def test_parse_js_ignores_import_keywords_inside_string_literals():
     imports = CodeParser().parse(
         "src/App.mjs",

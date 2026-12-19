@@ -91,6 +91,26 @@ def test_rust_crate_fixture_resolves_mod_and_crate_imports():
     }.issubset(edge_pairs)
 
 
+def test_jvm_maven_fixture_resolves_unique_java_and_kotlin_imports():
+    fixture_root = Path(__file__).parent / "fixtures" / "jvm_maven"
+    parser = CodeParser()
+    parsed = {}
+    for extension in ("*.java", "*.kt"):
+        for path in sorted(fixture_root.rglob(extension)):
+            relative_path = path.relative_to(fixture_root).as_posix()
+            parsed[relative_path] = parser.parse(
+                relative_path, path.read_text(encoding="utf-8")
+            )["imports"]
+
+    edges = _build_edges(parsed)
+    edge_pairs = {(edge.source, edge.target) for edge in edges}
+
+    assert ("src/main/java/com/acme/app/App.java", "src/main/java/com/acme/model/User.java") in edge_pairs
+    assert ("src/main/java/com/acme/app/App.java", "src/main/java/com/acme/shared/Tools.java") in edge_pairs
+    assert ("src/main/kotlin/com/acme/service/Service.kt", "src/main/kotlin/com/acme/model/Account.kt") in edge_pairs
+    assert not any("Duplicate.java" in target for _, target in edge_pairs)
+
+
 @pytest.mark.parametrize(
     "extension", [".mjs", ".cjs", ".mts", ".cts", ".vue", ".svelte"]
 )
