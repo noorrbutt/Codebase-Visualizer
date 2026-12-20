@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createMermaidGraph, exportGraphJson } from "./export";
+import { createFolderMermaid, createMermaidGraph, exportGraphJson } from "./export";
 
 describe("graph exports", () => {
   afterEach(() => {
@@ -25,6 +25,51 @@ describe("graph exports", () => {
       '  n2["quo#quot;ted.js"]',
       "  n0 --> n2",
     ].join("\n"));
+  });
+
+  it("groups files into depth-limited folders and labels aggregated imports", () => {
+    const nodes = [
+      { path: "src/a/main.js" },
+      { path: "src/a/util.js" },
+      { path: "src/b/main.js" },
+      { path: "src/b/other.js" },
+      { path: "src/c/main.js" },
+      { path: "root.js" },
+    ];
+    const edges = [
+      { source: "src/a/main.js", target: "src/b/main.js" },
+      { source: "src/a/util.js", target: "src/b/other.js" },
+      { source: "src/a/main.js", target: "src/c/main.js" },
+      { source: "src/a/main.js", target: "src/a/util.js" },
+    ];
+
+    expect(createFolderMermaid(nodes, edges)).toBe([
+      "graph LR",
+      '  d0["."]',
+      '  d1["src/a"]',
+      '  d2["src/b"]',
+      '  d3["src/c"]',
+      "  d1 -->|2 imports| d2",
+      "  d1 -->|1 imports| d3",
+    ].join("\n"));
+  });
+
+  it("caps folder nodes at 30 and prioritizes folders with more files", () => {
+    const nodes = Array.from({ length: 31 }, (_, index) => ({
+      path: `src/folder-${String(index).padStart(2, "0")}/index.js`,
+    }));
+    nodes.push(
+      { path: "src/zz-heavy/a.js" },
+      { path: "src/zz-heavy/b.js" },
+      { path: "src/zz-heavy/c.js" },
+    );
+
+    const diagram = createFolderMermaid(nodes, []);
+    const folderLines = diagram.split("\n").filter((line) => /^\s+d\d+\["/.test(line));
+
+    expect(folderLines).toHaveLength(30);
+    expect(diagram).toContain('"src/zz-heavy"');
+    expect(diagram).not.toContain('"src/folder-30"');
   });
 
   it("exports the repository, nodes, and edges as JSON with a safe filename", async () => {

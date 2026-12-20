@@ -70,6 +70,66 @@ export function createMermaidGraph(nodes, edges) {
   return lines.join("\n");
 }
 
+export function createFolderMermaid(nodes, edges, depth = 2) {
+  const maxDepth = Number.isFinite(depth) ? Math.max(0, Math.floor(depth)) : 2;
+  const folderByFile = new Map();
+  const fileCounts = new Map();
+
+  nodes.forEach((node) => {
+    const segments = node.path.replace(/\\/g, "/").split("/").filter(Boolean);
+    const folder = segments.length > 1
+      ? segments.slice(0, Math.min(segments.length - 1, maxDepth)).join("/") || "."
+      : ".";
+    folderByFile.set(node.path, folder);
+    fileCounts.set(folder, (fileCounts.get(folder) || 0) + 1);
+  });
+
+  const selectedFolders = [...fileCounts]
+    .sort(([folderA, countA], [folderB, countB]) =>
+      countB - countA || folderA.localeCompare(folderB)
+    )
+    .slice(0, 30)
+    .map(([folder]) => folder)
+    .sort((folderA, folderB) => folderA.localeCompare(folderB));
+  const selected = new Set(selectedFolders);
+  const ids = new Map(selectedFolders.map((folder, index) => [folder, `d${index}`]));
+  const importCounts = new Map();
+
+  edges.forEach(({ source, target }) => {
+    const sourceFolder = folderByFile.get(source);
+    const targetFolder = folderByFile.get(target);
+    if (
+      !sourceFolder
+      || !targetFolder
+      || sourceFolder === targetFolder
+      || !selected.has(sourceFolder)
+      || !selected.has(targetFolder)
+    ) return;
+    const key = JSON.stringify([sourceFolder, targetFolder]);
+    importCounts.set(key, (importCounts.get(key) || 0) + 1);
+  });
+
+  const lines = ["graph LR"];
+  selectedFolders.forEach((folder) => {
+    const label = folder.replace(/"/g, "#quot;");
+    lines.push(`  ${ids.get(folder)}["${label}"]`);
+  });
+  [...importCounts]
+    .map(([key, count]) => [...JSON.parse(key), count])
+    .sort(([sourceA, targetA], [sourceB, targetB]) =>
+      sourceA.localeCompare(sourceB) || targetA.localeCompare(targetB)
+    )
+    .forEach(([source, target, count]) => {
+      lines.push(`  ${ids.get(source)} -->|${count} imports| ${ids.get(target)}`);
+    });
+
+  return lines.join("\n");
+}
+
 export async function copyMermaidGraph(nodes, edges) {
   await navigator.clipboard.writeText(createMermaidGraph(nodes, edges));
+}
+
+export async function copyFolderMermaid(nodes, edges, depth = 2) {
+  await navigator.clipboard.writeText(createFolderMermaid(nodes, edges, depth));
 }

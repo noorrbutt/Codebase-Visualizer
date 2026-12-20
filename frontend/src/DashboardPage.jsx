@@ -2,7 +2,12 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import GraphView from "./components/graph/GraphView";
 import FileListPanel from "./components/panels/FileListPanel";
 import NodeDetail from "./components/panels/NodeDetail";
-import { copyMermaidGraph, exportGraphJson, exportGraphPng } from "./utils/export";
+import {
+  copyFolderMermaid,
+  copyMermaidGraph,
+  exportGraphJson,
+  exportGraphPng,
+} from "./utils/export";
 import { formatRelativeTime, parseApiDate } from "./utils/date";
 import { getTopDirectoriesByFileCount } from "./utils/repoInput";
 
@@ -854,7 +859,8 @@ export default function DashboardPage({
               <div className="graph-export-actions" style={{ display: "flex", gap: 6 }}>
                 <button type="button" onClick={() => notifyExport(() => exportGraphPng(document.getElementById("dependency-graph-canvas"), exportFilename), "PNG exported.")} style={exportButtonStyle}>PNG</button>
                 <button type="button" onClick={() => notifyExport(() => exportGraphJson({ id: data.id, owner: data.owner, name: data.repo_name }, data.nodes, data.edges, exportFilename), "JSON exported.")} style={exportButtonStyle}>JSON</button>
-                <button type="button" onClick={() => notifyExport(() => copyMermaidGraph(data.nodes, data.edges), "Mermaid copied to clipboard.")} style={exportButtonStyle}>Copy Mermaid</button>
+                <button type="button" aria-label="Copy folder-level Mermaid" title="Copy folder-level Mermaid" onClick={() => notifyExport(() => copyFolderMermaid(data.nodes, data.edges), "Folder Mermaid copied to clipboard.")} style={exportButtonStyle}>Copy Mermaid</button>
+                <button type="button" aria-label="Copy file-level Mermaid" title="Copy file-level Mermaid" onClick={() => notifyExport(() => copyMermaidGraph(data.nodes, data.edges), "File Mermaid copied to clipboard.")} style={exportButtonStyle}>Files</button>
               </div>
             }
             toolbarToast={exportToast && (
