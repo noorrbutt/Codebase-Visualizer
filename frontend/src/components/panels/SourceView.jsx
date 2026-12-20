@@ -2,6 +2,95 @@ import { useEffect, useState } from "react";
 
 const MAX_SOURCE_LINES = 2000;
 const SOURCE_LOAD_ERROR = "// Could not load file content.";
+const LANGUAGE_BY_EXTENSION = {
+  bash: "bash",
+  c: "c",
+  cc: "cpp",
+  cjs: "javascript",
+  cpp: "cpp",
+  cs: "csharp",
+  css: "css",
+  go: "go",
+  h: "c",
+  hpp: "cpp",
+  html: "xml",
+  java: "java",
+  js: "javascript",
+  json: "json",
+  jsx: "javascript",
+  kt: "kotlin",
+  kts: "kotlin",
+  md: "markdown",
+  mjs: "javascript",
+  mts: "typescript",
+  py: "python",
+  rb: "ruby",
+  rs: "rust",
+  sh: "bash",
+  sql: "sql",
+  svg: "xml",
+  ts: "typescript",
+  tsx: "typescript",
+  txt: null,
+  xml: "xml",
+  yaml: "yaml",
+  yml: "yaml",
+};
+const LANGUAGE_LOADERS = {
+  bash: () => import("highlight.js/lib/languages/bash"),
+  c: () => import("highlight.js/lib/languages/c"),
+  cpp: () => import("highlight.js/lib/languages/cpp"),
+  csharp: () => import("highlight.js/lib/languages/csharp"),
+  css: () => import("highlight.js/lib/languages/css"),
+  go: () => import("highlight.js/lib/languages/go"),
+  java: () => import("highlight.js/lib/languages/java"),
+  javascript: () => import("highlight.js/lib/languages/javascript"),
+  json: () => import("highlight.js/lib/languages/json"),
+  kotlin: () => import("highlight.js/lib/languages/kotlin"),
+  markdown: () => import("highlight.js/lib/languages/markdown"),
+  python: () => import("highlight.js/lib/languages/python"),
+  ruby: () => import("highlight.js/lib/languages/ruby"),
+  rust: () => import("highlight.js/lib/languages/rust"),
+  sql: () => import("highlight.js/lib/languages/sql"),
+  typescript: () => import("highlight.js/lib/languages/typescript"),
+  xml: () => import("highlight.js/lib/languages/xml"),
+  yaml: () => import("highlight.js/lib/languages/yaml"),
+};
+
+function splitHighlightedLines(markup) {
+  const lines = [];
+  const openTags = [];
+  let line = "";
+
+  for (let index = 0; index < markup.length;) {
+    if (markup[index] === "\n") {
+      line += openTags.slice().reverse().map(() => "</span>").join("");
+      lines.push(line);
+      line = openTags.join("");
+      index += 1;
+      continue;
+    }
+
+    if (markup[index] === "<") {
+      const end = markup.indexOf(">", index);
+      if (end !== -1) {
+        const tag = markup.slice(index, end + 1);
+        line += tag;
+        if (tag.startsWith("</span")) openTags.pop();
+        else if (tag.startsWith("<span")) openTags.push(tag);
+        index = end + 1;
+        continue;
+      }
+    }
+
+    line += markup[index];
+    index += 1;
+  }
+
+  line += openTags.slice().reverse().map(() => "</span>").join("");
+  lines.push(line);
+  return lines;
+}
 
 function ActionButton({ children, onClick, label }) {
   return (
@@ -38,6 +127,7 @@ export default function SourceView({
   const [wrapLines, setWrapLines] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [copyStatus, setCopyStatus] = useState("");
+  const [highlightedCode, setHighlightedCode] = useState(null);
 
   useEffect(() => {
     if (!expanded) return undefined;
@@ -56,10 +146,52 @@ export default function SourceView({
     if (sourceText[index] === "\n") totalLines++;
   }
   const displayedContent = visibleLines.join("\n");
+  const extension = path.split(".").pop()?.toLowerCase();
+  const language = LANGUAGE_BY_EXTENSION[extension];
+  const highlightedLines = highlightedCode?.path === path
+    && highlightedCode.source === displayedContent
+    && highlightedCode.language === language
+    ? highlightedCode.lines
+    : null;
   const revision = repoCommitSha || repoBranch;
   const githubUrl = repoOwner && repoName && revision
     ? `https://github.com/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/blob/${revision.split("/").map(encodeURIComponent).join("/")}/${path.split("/").map(encodeURIComponent).join("/")}`
     : null;
+
+  useEffect(() => {
+    const loadLanguage = LANGUAGE_LOADERS[language];
+    if (loading || isLoadError || !displayedContent || !loadLanguage) return undefined;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const [coreModule, languageModule] = await Promise.all([
+          import("highlight.js/lib/core"),
+          loadLanguage(),
+        ]);
+        const highlighter = coreModule.default;
+        if (!highlighter.getLanguage(language)) {
+          highlighter.registerLanguage(language, languageModule.default);
+        }
+        const markup = highlighter.highlight(
+          displayedContent,
+          { language, ignoreIllegals: true },
+        ).value;
+        const lines = splitHighlightedLines(markup).map((line) => line || " ");
+        if (!cancelled) {
+          setHighlightedCode({ path, source: displayedContent, language, lines });
+        }
+      } catch {
+        if (!cancelled) {
+          setHighlightedCode({ path, source: displayedContent, language, lines: null });
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [displayedContent, isLoadError, language, loading, path]);
 
   async function copySource() {
     try {
@@ -119,7 +251,7 @@ export default function SourceView({
                 whiteSpace: wrapLines ? "pre-wrap" : "pre",
               }}
             >
-              <code>
+              <code className="source-highlight">
                 {visibleLines.map((line, index) => (
                   <span
                     key={index}
@@ -139,14 +271,24 @@ export default function SourceView({
                     >
                       {index + 1}
                     </span>
-                    <span
-                      style={{
-                        whiteSpace: wrapLines ? "pre-wrap" : "pre",
-                        overflowWrap: wrapLines ? "anywhere" : "normal",
-                      }}
-                    >
-                      {line || " "}
-                    </span>
+                    {highlightedLines ? (
+                      <span
+                        style={{
+                          whiteSpace: wrapLines ? "pre-wrap" : "pre",
+                          overflowWrap: wrapLines ? "anywhere" : "normal",
+                        }}
+                        dangerouslySetInnerHTML={{ __html: highlightedLines[index] }}
+                      />
+                    ) : (
+                      <span
+                        style={{
+                          whiteSpace: wrapLines ? "pre-wrap" : "pre",
+                          overflowWrap: wrapLines ? "anywhere" : "normal",
+                        }}
+                      >
+                        {line || " "}
+                      </span>
+                    )}
                   </span>
                 ))}
               </code>
@@ -255,6 +397,50 @@ export default function SourceView({
         background: "var(--source-bg)",
       }}
     >
+      <style>{`
+        .source-highlight .hljs-comment,
+        .source-highlight .hljs-quote,
+        .source-highlight .hljs-doctag { color: #6a737d; }
+        .source-highlight .hljs-keyword,
+        .source-highlight .hljs-selector-tag,
+        .source-highlight .hljs-literal { color: #d73a49; }
+        .source-highlight .hljs-title,
+        .source-highlight .hljs-title.function_,
+        .source-highlight .hljs-section { color: #6f42c1; }
+        .source-highlight .hljs-string,
+        .source-highlight .hljs-regexp,
+        .source-highlight .hljs-template-tag { color: #032f62; }
+        .source-highlight .hljs-number,
+        .source-highlight .hljs-attr,
+        .source-highlight .hljs-attribute,
+        .source-highlight .hljs-variable,
+        .source-highlight .hljs-symbol { color: #005cc5; }
+        .source-highlight .hljs-built_in,
+        .source-highlight .hljs-type,
+        .source-highlight .hljs-class .hljs-title { color: #e36209; }
+        @media (prefers-color-scheme: dark) {
+          .source-highlight .hljs-comment,
+          .source-highlight .hljs-quote,
+          .source-highlight .hljs-doctag { color: #8b949e; }
+          .source-highlight .hljs-keyword,
+          .source-highlight .hljs-selector-tag,
+          .source-highlight .hljs-literal { color: #ff7b72; }
+          .source-highlight .hljs-title,
+          .source-highlight .hljs-title.function_,
+          .source-highlight .hljs-section { color: #d2a8ff; }
+          .source-highlight .hljs-string,
+          .source-highlight .hljs-regexp,
+          .source-highlight .hljs-template-tag { color: #a5d6ff; }
+          .source-highlight .hljs-number,
+          .source-highlight .hljs-attr,
+          .source-highlight .hljs-attribute,
+          .source-highlight .hljs-variable,
+          .source-highlight .hljs-symbol { color: #79c0ff; }
+          .source-highlight .hljs-built_in,
+          .source-highlight .hljs-type,
+          .source-highlight .hljs-class .hljs-title { color: #ffa657; }
+        }
+      `}</style>
       {renderViewer()}
       {expanded && (
         <div

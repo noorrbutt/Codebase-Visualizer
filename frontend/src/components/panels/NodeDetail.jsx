@@ -5,6 +5,33 @@ import { buildAdjacency, transitiveDependents } from "../../utils/graph";
 import { getAnalysisError } from "../../utils/analysisErrors";
 import SourceView from "./SourceView";
 
+const sourceCache = new Map();
+
+async function loadSourceContent({ repoOwner, repoName, repoCommitSha, repoBranch, path }) {
+  const revision = repoCommitSha || repoBranch;
+  const cacheKey = JSON.stringify([repoOwner, repoName, revision, path]);
+  let request = sourceCache.get(cacheKey);
+
+  if (!request) {
+    const encodedRef = revision.split("/").map(encodeURIComponent).join("/");
+    const encodedPath = path.split("/").map(encodeURIComponent).join("/");
+    const url = `https://raw.githubusercontent.com/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/${encodedRef}/${encodedPath}`;
+    request = (async () => {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error("Not found");
+      return response.text();
+    })();
+    sourceCache.set(cacheKey, request);
+  }
+
+  try {
+    return await request;
+  } catch (error) {
+    if (sourceCache.get(cacheKey) === request) sourceCache.delete(cacheKey);
+    throw error;
+  }
+}
+
 function Badge({ children, color = "var(--surface-soft)", textColor = "var(--fg-dim)" }) {
   return (
     <span
@@ -94,13 +121,14 @@ export default function NodeDetail({
     if (content !== null) return;
     setLoadingContent(true);
     try {
-      const ref = repoCommitSha || repoBranch;
-      const encodedRef = ref.split("/").map(encodeURIComponent).join("/");
-      const encodedPath = node.path.split("/").map(encodeURIComponent).join("/");
-      const url = `https://raw.githubusercontent.com/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/${encodedRef}/${encodedPath}`;
-      const res = await fetch(url);
-      if (!res.ok) throw new Error("Not found");
-      setContent(await res.text());
+      const source = await loadSourceContent({
+        repoOwner,
+        repoName,
+        repoCommitSha,
+        repoBranch,
+        path: node.path,
+      });
+      setContent(source);
     } catch {
       setContent("// Could not load file content.");
     } finally {

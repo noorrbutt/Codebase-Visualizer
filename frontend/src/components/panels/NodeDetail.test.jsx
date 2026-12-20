@@ -35,6 +35,7 @@ function renderNodeDetail(props = {}) {
 describe("NodeDetail", () => {
   afterEach(() => {
     cleanup();
+    vi.unstubAllGlobals();
   });
 
   beforeEach(() => {
@@ -79,5 +80,50 @@ describe("NodeDetail", () => {
       });
     });
 
+  });
+
+  it("caches source by repository revision and path", async () => {
+    const fetchSource = vi.fn().mockResolvedValue({
+      ok: true,
+      text: async () => "/* first line\nstill a comment */\nconst answer = 42;",
+    });
+    vi.stubGlobal("fetch", fetchSource);
+    const user = userEvent.setup();
+    const cacheNode = {
+      ...node,
+      id: "src/cache-example.js",
+      path: "src/cache-example.js",
+    };
+    const props = {
+      node: cacheNode,
+      repoCommitSha: "cache-test-sha",
+    };
+
+    const firstRender = renderNodeDetail(props);
+    await user.click(screen.getByRole("tab", { name: "Source" }));
+    await waitFor(() => {
+      expect(document.querySelector(".hljs-keyword")).not.toBeNull();
+      expect(document.querySelectorAll(".hljs-comment")).toHaveLength(2);
+    });
+    expect(document.querySelector(".source-highlight").textContent).toContain("const answer = 42;");
+    firstRender.unmount();
+
+    const secondRender = renderNodeDetail(props);
+    await user.click(screen.getByRole("tab", { name: "Source" }));
+    await waitFor(() => {
+      expect(document.querySelector(".hljs-keyword")).not.toBeNull();
+      expect(document.querySelectorAll(".hljs-comment")).toHaveLength(2);
+    });
+    expect(document.querySelector(".source-highlight").textContent).toContain("const answer = 42;");
+    secondRender.unmount();
+
+    renderNodeDetail({ ...props, repoCommitSha: "different-cache-test-sha" });
+    await user.click(screen.getByRole("tab", { name: "Source" }));
+    await waitFor(() => {
+      expect(document.querySelector(".hljs-keyword")).not.toBeNull();
+      expect(document.querySelectorAll(".hljs-comment")).toHaveLength(2);
+    });
+    expect(document.querySelector(".source-highlight").textContent).toContain("const answer = 42;");
+    expect(fetchSource).toHaveBeenCalledTimes(2);
   });
 });
