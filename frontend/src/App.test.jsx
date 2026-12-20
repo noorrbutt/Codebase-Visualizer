@@ -65,6 +65,93 @@ describe("App recent repositories", () => {
     });
   });
 
+  it.each([
+    ["/r/octocat/demo", "/repos/by-name/octocat/demo"],
+    [
+      "/r/octocat/demo/tree/feature%2Fbranch/src/components",
+      "/repos/by-key?owner=octocat&repo=demo&ref=feature%2Fbranch&path=src%2Fcomponents",
+    ],
+  ])("loads a repository route through its matching lookup (%s)", async (route, lookupPath) => {
+    window.history.replaceState(null, "", route);
+    apiFetch.mockImplementation(async (path) => {
+      if (path === "/health") {
+        return { ok: true, json: async () => ({ ai_enabled: false }) };
+      }
+      if (path === "/repos/?featured=true&status=ready&limit=6") {
+        return { ok: true, json: async () => [] };
+      }
+      if (path === lookupPath) {
+        return {
+          ok: true,
+          json: async () => ({
+            id: 21,
+            owner: "octocat",
+            repo_name: "demo",
+            status: "ready",
+            ref: "feature/branch",
+            path: "src/components",
+            nodes: [],
+            edges: [],
+          }),
+        };
+      }
+      throw new Error(`Unexpected API request: ${path}`);
+    });
+
+    render(<App />);
+
+    await vi.waitFor(() => {
+      expect(apiFetch).toHaveBeenCalledWith(lookupPath);
+    });
+  });
+
+  it("pushes the scoped dashboard URL after analysis completes", async () => {
+    const user = userEvent.setup();
+    apiFetch.mockImplementation(async (path) => {
+      if (path === "/health") {
+        return { ok: true, json: async () => ({ ai_enabled: false }) };
+      }
+      if (path === "/repos/?featured=true&status=ready&limit=6") {
+        return { ok: true, json: async () => [] };
+      }
+      if (path === "/repos/analyze") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ id: 31, status: "ready" }),
+        };
+      }
+      if (path === "/repos/31") {
+        return {
+          ok: true,
+          json: async () => ({
+            id: 31,
+            owner: "octocat",
+            repo_name: "demo",
+            status: "ready",
+            ref: "feature/branch",
+            path: "src/components",
+            nodes: [],
+            edges: [],
+          }),
+        };
+      }
+      throw new Error(`Unexpected API request: ${path}`);
+    });
+    render(<App />);
+
+    await user.type(
+      screen.getByRole("textbox", { name: "GitHub repository URL" }),
+      "https://github.com/octocat/demo/tree/feature%2Fbranch/src/components",
+    );
+    await user.click(screen.getByRole("button", { name: "Visualize →" }));
+
+    await vi.waitFor(() => {
+      expect(window.location.pathname)
+        .toBe("/r/octocat/demo/tree/feature%2Fbranch/src/components");
+    });
+  });
+
   it("cancels a running analysis and returns to repository input", async () => {
     const user = userEvent.setup();
     let resolveCancellation;

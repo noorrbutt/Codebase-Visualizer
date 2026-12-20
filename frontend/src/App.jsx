@@ -8,19 +8,62 @@ import { apiFetchWithTurnstile } from "./utils/turnstile";
 
 const DashboardPage = lazy(() => import("./DashboardPage"));
 
-function getRepoPath(owner, repo) {
-  return `/r/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+function getScopePath(ref, path) {
+  if (ref == null) return "";
+  const encodedPath = path
+    ? `/${path.split("/").map(encodeURIComponent).join("/")}`
+    : "";
+  return `/tree/${encodeURIComponent(ref)}${encodedPath}`;
+}
+
+function getRepoPath(owner, repo, ref = null, path = null) {
+  return `/r/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}${getScopePath(ref, path)}`;
+}
+
+function getGithubRepoUrl(owner, repo, ref = null, path = null) {
+  return `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}${getScopePath(ref, path)}`;
+}
+
+function getRepoLookupPath({ owner, repo, ref, path }) {
+  if (ref == null) {
+    return `/repos/by-name/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+  }
+  const params = new URLSearchParams({ owner, repo, ref });
+  if (path) params.set("path", path);
+  return `/repos/by-key?${params.toString()}`;
 }
 
 function parseRepoPath(pathname) {
-  const match = pathname.match(/^\/r\/([^/]+)\/([^/]+)\/?$/);
-  if (!match) return null;
+  const segments = pathname.split("/").filter(Boolean);
+  if (segments.length < 3 || segments[0] !== "r") return null;
 
   try {
-    return { owner: decodeURIComponent(match[1]), repo: decodeURIComponent(match[2]) };
+    const owner = decodeURIComponent(segments[1]);
+    const repo = decodeURIComponent(segments[2]);
+    if (segments.length === 3) return { owner, repo, ref: null, path: null };
+    if (segments[3] !== "tree" || segments.length < 5) return null;
+
+    return {
+      owner,
+      repo,
+      ref: decodeURIComponent(segments[4]),
+      path: segments.slice(5).map(decodeURIComponent).join("/") || null,
+    };
   } catch {
     return null;
   }
+}
+
+function parseGithubRepoUrl(url) {
+  const segments = new URL(url).pathname.split("/").filter(Boolean);
+  const [owner, repo] = segments.slice(0, 2).map(decodeURIComponent);
+  if (segments[2] !== "tree") return { owner, repo, ref: null, path: null };
+  return {
+    owner,
+    repo,
+    ref: decodeURIComponent(segments[3]),
+    path: segments.slice(4).map(decodeURIComponent).join("/") || null,
+  };
 }
 
 function HomePage({ onAnalyze, onOpenRepo, loading, externalError, onClearError, initialUrl }) {
@@ -376,7 +419,8 @@ export default function App() {
     }
 
     const normalizedUrl = result.url;
-    const [, owner, repo] = new URL(normalizedUrl).pathname.split("/");
+    const repoScope = parseGithubRepoUrl(normalizedUrl);
+    const { owner, repo } = repoScope;
     setLoading(true);
     setView("loading");
     setActiveAnalysisId(null);
@@ -398,9 +442,7 @@ export default function App() {
       if (!isCurrent()) return;
       setServerResponded(true);
       if (res.status === 409) {
-        const existingRes = await apiFetch(
-          `/repos/by-name/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
-        );
+        const existingRes = await apiFetch(getRepoLookupPath(repoScope));
         if (!isCurrent()) return;
         if (!existingRes.ok) {
           const errorBody = await existingRes.json().catch(() => null);
@@ -463,7 +505,7 @@ export default function App() {
       setActiveAnalysisId(null);
       setCancelError("");
       if (pushHistory) {
-        const path = getRepoPath(json.owner, json.repo_name);
+        const path = getRepoPath(json.owner, json.repo_name, json.ref, json.path);
         if (window.location.pathname !== path) window.history.pushState(null, "", path);
       }
     } catch {
@@ -722,14 +764,12 @@ export default function App() {
 
     if (!repoPath) return;
 
-    const { owner, repo } = repoPath;
-
-    apiFetch(`/repos/by-name/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`)
+    apiFetch(getRepoLookupPath(repoPath))
       .then(async (response) => {
         if (!isCurrent()) return;
         setServerResponded(true);
         if (response.status === 404) {
-          setUnanalyzedRepo({ owner, repo, generation });
+          setUnanalyzedRepo({ ...repoPath, generation });
           setLoading(false);
           setView("unanalyzed");
           return;
@@ -793,10 +833,10 @@ export default function App() {
 
   const analyzeUnanalyzedRepo = () => {
     if (!unanalyzedRepo) return;
-    const { owner, repo, generation } = unanalyzedRepo;
+    const { owner, repo, ref, path, generation } = unanalyzedRepo;
     const isCurrent = () => routeGenerationRef.current === generation;
     routeActionsRef.current.analyze(
-      `https://github.com/${owner}/${repo}`,
+      getGithubRepoUrl(owner, repo, ref, path),
       isCurrent,
     );
   };

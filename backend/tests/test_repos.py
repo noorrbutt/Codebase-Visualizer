@@ -856,6 +856,60 @@ def test_get_repo_by_name_returns_404_for_scoped_only_analysis(client):
     assert response.status_code == 404
 
 
+@pytest.mark.parametrize(
+    ("params", "expected_summary", "expected_ref", "expected_path"),
+    [
+        ({"owner": "octocat", "repo": "shared-lookup"}, "root", None, None),
+        (
+            {
+                "owner": "octocat",
+                "repo": "shared-lookup",
+                "ref": "feature/topic",
+                "path": "src/components",
+            },
+            "scoped",
+            "feature/topic",
+            "src/components",
+        ),
+    ],
+)
+def test_get_repo_by_key_supports_scoped_and_unscoped_lookup(
+    client, params, expected_summary, expected_ref, expected_path
+):
+    with database_module.SessionLocal() as db:
+        db.add_all(
+            [
+                Repository(
+                    owner="octocat",
+                    repo_name="shared-lookup",
+                    github_url="https://github.com/octocat/shared-lookup",
+                    default_branch="main",
+                    status="ready",
+                    summary="root",
+                ),
+                Repository(
+                    owner="octocat",
+                    repo_name="shared-lookup",
+                    github_url=(
+                        "https://github.com/octocat/shared-lookup/tree/"
+                        "feature%2Ftopic/src/components"
+                    ),
+                    default_branch="main",
+                    status="ready",
+                    summary="scoped",
+                ),
+            ]
+        )
+        db.commit()
+
+    response = client.get("/repos/by-key", params=params)
+
+    assert response.status_code == 200
+    assert response.json()["summary"] == expected_summary
+    assert response.json()["ref"] == expected_ref
+    assert response.json()["path"] == expected_path
+
+
 def test_analyze_reuses_ready_repo_within_cache_ttl(client, monkeypatch):
     with database_module.SessionLocal() as db:
         repo = Repository(

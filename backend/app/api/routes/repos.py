@@ -2018,6 +2018,33 @@ def list_repos(
 
 
 @router.get(
+    "/by-key",
+    response_model=AnalyzeResponse,
+    dependencies=[Depends(_enforce_repo_read_limit)],
+)
+def get_repo_by_key(
+    request: Request,
+    response: Response,
+    owner: str = Query(...),
+    repo: str = Query(...),
+    ref: str | None = Query(default=None),
+    path: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+) -> AnalyzeResponse | Response:
+    record = (
+        db.query(Repository)
+        .filter(
+            Repository.github_url
+            == _build_repo_key(owner, repo, ref, path)
+        )
+        .first()
+    )
+    if record is None:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    return _build_repo_read_response(record, request, response, db)
+
+
+@router.get(
     "/by-name/{owner}/{repo}",
     response_model=AnalyzeResponse,
     dependencies=[Depends(_enforce_repo_read_limit)],
@@ -2039,6 +2066,15 @@ def get_repo_by_name(
     )
     if record is None:
         raise HTTPException(status_code=404, detail="Repository not found")
+    return _build_repo_read_response(record, request, response, db)
+
+
+def _build_repo_read_response(
+    record: Repository,
+    request: Request,
+    response: Response,
+    db: Session,
+) -> AnalyzeResponse | Response:
     not_modified = _repo_not_modified(record, request, response)
     if not_modified is not None:
         return not_modified
