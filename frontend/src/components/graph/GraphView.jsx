@@ -1,7 +1,7 @@
 import { useRef, useEffect, useMemo, useState } from "react";
 import { useForceGraph } from "../../hooks/useForceGraph";
 import { getLangColor } from "../../utils/lang";
-import { transitiveImporters } from "../../utils/graph";
+import { shortestPath, transitiveImporters } from "../../utils/graph";
 
 export default function GraphView({
   nodes,
@@ -21,7 +21,40 @@ export default function GraphView({
   const [search, setSearch] = useState("");
   const [neighborhoodOnly, setNeighborhoodOnly] = useState(false);
   const [blastRadiusEnabled, setBlastRadiusEnabled] = useState(false);
+  const [pathTargetState, setPathTargetState] = useState({ source: null, value: "" });
+  const [pathResultState, setPathResultState] = useState(null);
+  const [pathMessageState, setPathMessageState] = useState(null);
   const [colorBy, setColorBy] = useState("language");
+  const pathTarget = pathTargetState.source === selectedNode?.path
+    ? pathTargetState.value
+    : "";
+  const pathResult = pathResultState && pathResultState.source === selectedNode?.path
+    ? pathResultState.path
+    : null;
+  const pathMessage = pathMessageState && pathMessageState.source === selectedNode?.path
+    ? pathMessageState.message
+    : "";
+  const pathNodeSet = useMemo(
+    () => pathResult ? new Set(pathResult) : null,
+    [pathResult],
+  );
+  const pathEdgeSet = useMemo(() => {
+    if (!pathResult || pathResult.length < 2) return null;
+    const edgeKeys = new Set();
+    for (let index = 1; index < pathResult.length; index += 1) {
+      const previous = pathResult[index - 1];
+      const current = pathResult[index];
+      edges.forEach(({ source, target }) => {
+        if (
+          (source === previous && target === current)
+          || (source === current && target === previous)
+        ) {
+          edgeKeys.add(`${source}\u0000${target}`);
+        }
+      });
+    }
+    return edgeKeys;
+  }, [edges, pathResult]);
   const blastRadiusPaths = useMemo(
     () => selectedNode
       ? new Set([selectedNode.path, ...transitiveImporters(edges, selectedNode.path)])
@@ -46,6 +79,15 @@ export default function GraphView({
         .map((node) => node.path),
     ),
     [nodes, hiddenLanguages],
+  );
+  const pathSuggestions = useMemo(
+    () => nodes
+      .filter((node) =>
+        visiblePaths.has(node.path)
+        && node.path.toLowerCase().includes(pathTarget.trim().toLowerCase())
+      )
+      .slice(0, 50),
+    [nodes, pathTarget, visiblePaths],
   );
   const {
     onPointerDown,
@@ -72,6 +114,8 @@ export default function GraphView({
       neighborhoodOnly,
       highlightSet,
       blastRadiusSet: activeBlastRadius,
+      pathNodeSet,
+      pathEdgeSet,
       colorBy,
     },
     initialSimulation,
@@ -126,6 +170,36 @@ export default function GraphView({
       onSelectNode(node);
       centerNode(firstMatch);
     }
+  };
+
+  const handleFindPath = () => {
+    const destination = pathTarget.trim();
+    if (!selectedNode || !visiblePaths.has(destination)) {
+      setPathResultState({ source: selectedNode?.path, path: null });
+      setPathMessageState({
+        source: selectedNode?.path,
+        message: "Choose a visible file path from the suggestions.",
+      });
+      return;
+    }
+
+    const directedPath = shortestPath(edges, selectedNode.path, destination);
+    const path = directedPath || shortestPath(edges, selectedNode.path, destination, true);
+    setPathResultState({ source: selectedNode.path, path });
+    setPathMessageState({
+      source: selectedNode.path,
+      message: path
+        ? directedPath
+          ? `Path found (${path.length - 1} steps).`
+          : `Path found (${path.length - 1} steps, undirected).`
+        : "No path found.",
+    });
+  };
+
+  const handlePathTargetChange = (event) => {
+    setPathTargetState({ source: selectedNode?.path, value: event.target.value });
+    setPathResultState(null);
+    setPathMessageState(null);
   };
 
   const toggleLanguage = (language) => {
@@ -205,6 +279,41 @@ export default function GraphView({
           aria-label="Search files by path"
           style={{ width: "100%", padding: "9px 12px", border: "1px solid var(--border)", borderRadius: 8, background: "var(--surface)", color: "var(--fg)", fontFamily: "'DM Sans', sans-serif", fontSize: 13, boxShadow: "var(--shadow-md)" }}
         />
+        {selectedNode && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <div style={{ display: "flex", gap: 6 }}>
+              <input
+                type="search"
+                list="graph-path-suggestions"
+                value={pathTarget}
+                onChange={handlePathTargetChange}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") handleFindPath();
+                }}
+                placeholder="Path to…"
+                aria-label="Path to file"
+                style={{ minWidth: 0, flex: 1, padding: "7px 10px", border: "1px solid var(--border)", borderRadius: 7, background: "var(--surface)", color: "var(--fg)", fontFamily: "'DM Sans', sans-serif", fontSize: 12, boxShadow: "var(--shadow-md)" }}
+              />
+              <datalist id="graph-path-suggestions">
+                {pathSuggestions.map((node) => (
+                  <option key={node.path} value={node.path} />
+                ))}
+              </datalist>
+              <button
+                type="button"
+                onClick={handleFindPath}
+                style={{ padding: "6px 9px", border: "1px solid var(--border)", borderRadius: 7, background: "var(--surface)", color: "var(--fg)", fontFamily: "'DM Sans', sans-serif", fontSize: 12, boxShadow: "var(--shadow-md)", cursor: "pointer" }}
+              >
+                Find path
+              </button>
+            </div>
+            {pathMessage && (
+              <span role="status" style={{ color: pathResult ? "var(--fg-dim)" : "var(--danger, #b42318)", fontFamily: "'DM Sans', sans-serif", fontSize: 12 }}>
+                {pathMessage}
+              </span>
+            )}
+          </div>
+        )}
         {selectedNode && (
           <>
             <label style={{ alignSelf: "flex-start", display: "flex", alignItems: "center", gap: 7, padding: "6px 9px", border: "1px solid var(--border)", borderRadius: 7, background: "var(--surface)", color: "var(--fg-dim)", fontFamily: "'DM Sans', sans-serif", fontSize: 12 }}>

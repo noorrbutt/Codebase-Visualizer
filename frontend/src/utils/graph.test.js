@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { buildAdjacency, transitiveDependents, transitiveImporters } from "./graph";
+import {
+  buildAdjacency,
+  shortestPath,
+  transitiveDependents,
+  transitiveImporters,
+} from "./graph";
 
 describe("graph adjacency", () => {
   it("finds direct imports and imported-by paths without duplicate edges", () => {
@@ -47,5 +52,25 @@ describe("graph adjacency", () => {
     ];
 
     expect(transitiveImporters(edges, "root")).toEqual(["app", "left", "right"]);
+  });
+
+  it("finds the shortest directed path through a cycle", () => {
+    const edges = [
+      { source: "a", target: "b" },
+      { source: "b", target: "c" },
+      { source: "c", target: "a" },
+      { source: "a", target: "d" },
+      { source: "d", target: "c" },
+    ];
+
+    expect(shortestPath(edges, "a", "c")).toEqual(["a", "b", "c"]);
+  });
+
+  it("returns no directed path, but supports an undirected fallback", () => {
+    const edges = [{ source: "a", target: "b" }];
+
+    expect(shortestPath(edges, "b", "a")).toBeNull();
+    expect(shortestPath(edges, "b", "a", true)).toEqual(["b", "a"]);
+    expect(shortestPath(edges, "a", "missing", true)).toBeNull();
   });
 });

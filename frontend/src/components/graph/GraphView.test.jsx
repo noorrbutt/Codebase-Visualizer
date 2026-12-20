@@ -27,6 +27,7 @@ const nodes = [
   { id: 1, path: "src/a.js", language: "JavaScript" },
   { id: 2, path: "src/b.js", language: "JavaScript" },
   { id: 3, path: "src/c.js", language: "JavaScript" },
+  { id: 4, path: "src/disconnected.js", language: "JavaScript" },
 ];
 const edges = [
   { source: "src/a.js", target: "src/b.js" },
@@ -126,5 +127,34 @@ describe("GraphView keyboard access", () => {
     options = useForceGraph.mock.calls.slice(-1)[0][5];
     expect(options.neighborhoodOnly).toBe(true);
     expect(options.blastRadiusSet).toEqual(new Set(["src/a.js", "src/b.js", "src/c.js"]));
+  });
+
+  it("finds and highlights a directed path to an autocomplete target", async () => {
+    const user = userEvent.setup();
+    render(<GraphHarness onOpenAsList={vi.fn()} />);
+
+    await user.type(screen.getByLabelText("Path to file"), "src/c.js");
+    await user.click(screen.getByRole("button", { name: "Find path" }));
+
+    expect(screen.getByRole("status").textContent).toBe("Path found (2 steps).");
+    const options = useForceGraph.mock.calls.slice(-1)[0][5];
+    expect(options.pathNodeSet).toEqual(new Set(["src/a.js", "src/b.js", "src/c.js"]));
+    expect(options.pathEdgeSet).toEqual(new Set([
+      "src/a.js\u0000src/b.js",
+      "src/b.js\u0000src/c.js",
+    ]));
+  });
+
+  it("reports when the target is disconnected", async () => {
+    const user = userEvent.setup();
+    render(<GraphHarness onOpenAsList={vi.fn()} />);
+
+    await user.type(
+      screen.getByLabelText("Path to file"),
+      "src/disconnected.js",
+    );
+    await user.click(screen.getByRole("button", { name: "Find path" }));
+
+    expect(screen.getByRole("status").textContent).toBe("No path found.");
   });
 });
